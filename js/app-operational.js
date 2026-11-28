@@ -4938,7 +4938,9 @@ function OpsBankTxForm({tx:init,account,cats,incomeCats,contacts,invoices,receiv
       const mine=allocs.some(x=>x.type===docType&&x.id===d.id);
       if(mine)return true;
       if(!t.contactName||d.status==='cancelled'||(d.currency||'GBP')!==docCur)return false;
-      return docType==='invoice'?(d.client&&d.client.name)===t.contactName:d.supplier===t.contactName;
+      // The same match as the contact statement: received invoices by supplierId, names regardless of case and spacing
+      // (the contact form title-cases company names, documents keep the supplier's own spelling)
+      return docType==='invoice'?obNorm(d.client&&d.client.name)===obNorm(t.contactName):(!!t.contactId&&d.supplierId===t.contactId)||obNorm(d.supplier)===obNorm(t.contactName);
     }).map(d=>{const total=obDocTotal(d);const mine=allocs.find(x=>x.type===docType&&x.id===d.id);
       return{d,total,remaining:obR2(total-(allocOthers[obDocKey(docType,d.id)]||0)),mine};})
     .filter(x=>x.mine||x.remaining>0.005).sort((x,y)=>(x.d.date||'')<(y.d.date||'')?-1:1);
@@ -5146,7 +5148,7 @@ function OpsFxForm({fx:init,banks,cats,accountBalance,onSave,onCancel,onList,dir
 // their customer in client.company (or client.contact), received invoices their supplier in supplierId / supplierCompany.
 // Signed amounts: positive = the contact owes us more, negative = we owe them more.
 // Sales invoices (not draft/cancelled) +, received invoices (not cancelled) −, money in −, money out +.
-const obNorm=v=>(v||'').trim().toLowerCase();
+const obNorm=v=>(v||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('tr');
 const obContactLedger=(c,{sales:allSales,bills:allBills,bankTx,banks})=>{
   const name=obContactName(c),key=obNorm(name);
   const accCur=id=>((banks.find(b=>b.id===id)||{}).currency)||'GBP';
