@@ -3862,12 +3862,18 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
     const[q,setQ]=useState('');
     const{sort,onSort}=useSort('company','asc');
     const {pg,ps,setPg,setPs}=usePagination(q+JSON.stringify(sort));
-    const typeLabel=c=>c.type==='supplier'?tr('Supplier'):c.type==='both'?tr('Customer & Supplier'):c.type==='source'?tr('Sub-supplier'):tr('Customer');
+    const typeLabel=obTypeLabel;
     const f=sortRows(customers.filter(c=>[c.contact,c.company,c.email].some(x=>(x||'').toLowerCase().includes(q.toLowerCase()))),sort,
       {company:c=>c.company||c.contact,contact:c=>c.contact,email:c=>c.email,phone:c=>c.phone,type:typeLabel});
     // Receivable / payable per currency, from sales and received invoices and bank transactions (see obContactLedger)
-    const pos=c=>{const{R,P}=obContactPositions(c,obContactLedger(c,ledgerData).byCur);return{a:obCurList(R),b:obCurList(P)};};
-    const cell=(list,cls)=>list.length?list.map(([cur,v])=><div key={cur} className={cls}>{obCurFmt(cur,v)}</div>):<span style={{color:'var(--g300)'}}>—</span>;
+    // Partners, employees and expense payees carry no balance: what was received from / paid to them instead
+    const pos=c=>{
+      const{byCur}=obContactLedger(c,ledgerData);
+      if(obIsTrading(c)){const{R,P}=obContactPositions(c,byCur);return{a:obCurList(R),b:obCurList(P)};}
+      const sum=k=>obCurList(Object.fromEntries(Object.entries(byCur).map(([cur,x])=>[cur,x[k]])));
+      return{a:sum('received'),b:sum('paid'),plain:true};
+    };
+    const cell=(list,cls,prefix='')=>list.length?list.map(([cur,v])=><div key={cur} className={cls}>{prefix}{obCurFmt(cur,v)}</div>):<span style={{color:'var(--g300)'}}>—</span>;
     const openStatement=c=>{setSelectedContactId(c.id);go('cust_statement');};
     const bulk=useBulkSelect(f.map(c=>c.id));
     const picked=f.filter(c=>bulk.has(c.id));
@@ -3914,8 +3920,8 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
             <td onClick={e=>e.stopPropagation()}>{c.email?<a href={`mailto:${c.email}`} className="fit-cut fc-mail" title={c.email} style={{color:'var(--blue)',textDecoration:'none'}}>{c.email}</a>:'—'}</td>
             <td style={{color:'var(--g600)'}}><span className="fit-cut fc-tel" title={c.phone||undefined}>{c.phone||'—'}</span></td>
             <td style={{color:'var(--g600)',fontSize:12}}>{typeLabel(c)}{c.groupCompany&&(c.type==='supplier'||c.type==='both')&&<span className="mt-tag ok" style={{marginLeft:6}}>{tr("Group")}</span>}</td>
-            <td className="tar">{cell(p.a,'ct-recv')}</td>
-            <td className="tar">{cell(p.b,'ct-pay')}</td>
+            <td className="tar">{p.plain?cell(p.a,'ct-plain',tr('Total received')+' '):cell(p.a,'ct-recv')}</td>
+            <td className="tar">{p.plain?cell(p.b,'ct-plain',tr('Total paid')+' '):cell(p.b,'ct-pay')}</td>
             <td onClick={e=>e.stopPropagation()}><div className="aw">
               <button className="ab" onClick={()=>openStatement(c)} title={tr("Statement")} aria-label={tr("Statement")}><Ico n="eye"/></button>
               <button className="ab" onClick={()=>{setCur(c);go('cust_form');}} title={tr("Edit")} aria-label={tr("Edit")}><Ico n="edit"/></button>
@@ -3946,7 +3952,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
         <Btn v="bp bsm" onClick={handleSave}>{tr("Save")}</Btn>
       </FormHeader>
       <div className="fc"><div className="fct">{tr("Customer Info")}</div>
-        <div className="fg g-2-1"><Fld label={tr("Company Name *")}><input value={c.company||''} onChange={e=>s('company',e.target.value)} className="fi" placeholder={tr("Acme Ltd")} required/></Fld><Fld label={tr("Relationship")}><select value={c.type||'customer'} onChange={e=>s('type',e.target.value)} className="fi"><option value="customer">{tr("Customer")}</option><option value="supplier">{tr("Supplier")}</option><option value="both">{tr("Both")}</option><option value="source">{tr("Sub-supplier")}</option></select></Fld></div>
+        <div className="fg g-2-1"><Fld label={tr("Company Name *")}><input value={c.company||''} onChange={e=>s('company',e.target.value)} className="fi" placeholder={tr("Acme Ltd")} required/></Fld><Fld label={tr("Relationship")}><select value={c.type||'customer'} onChange={e=>s('type',e.target.value)} className="fi"><option value="customer">{tr("Customer")}</option><option value="supplier">{tr("Supplier")}</option><option value="both">{tr("Both")}</option><option value="source">{tr("Sub-supplier")}</option><option value="owner">{tr("Partner")}</option><option value="employee">{tr("Employee")}</option><option value="expense">{tr("Expense")}</option></select></Fld></div>
         {(c.type==='supplier'||c.type==='both')&&<label className="mt-check"><input type="checkbox" checked={!!c.groupCompany} onChange={e=>s('groupCompany',e.target.checked)}/><span><b>{tr("Group company")}</b> — {tr("our own company (e.g. Egefe): its purchase documents also record the sub-supplier, sub-supplier price and shipment")}</span></label>}
         <div className="fg g3" style={{marginTop:12}}><Fld label={tr("Contact Person")}><input value={c.contact||''} onChange={e=>s('contact',e.target.value)} className="fi" placeholder={tr("John Smith")}/></Fld><Fld label={tr("Email")}><input type="email" value={c.email||''} onChange={e=>s('email',e.target.value)} className="fi"/></Fld><Fld label={tr("Phone")}><input value={c.phone||''} onChange={e=>s('phone',e.target.value)} className="fi"/></Fld></div>
         <div className="fg g2" style={{marginTop:12}}><Fld label={tr("Address")}><textarea value={c.address||''} onChange={e=>s('address',e.target.value)} rows={4} className="fi"/></Fld><Fld label={tr("Notes")}><textarea value={c.notes||''} onChange={e=>s('notes',e.target.value)} rows={4} className="fi"/></Fld></div>
@@ -5182,7 +5188,9 @@ const obContactLedger=(c,{sales:allSales,bills:allBills,bankTx,banks})=>{
 };
 // This portal's relationships: customer, supplier, both, sub-supplier (source, counted as a supplier)
 const obPartyType=c=>c.type==='source'?'supplier':(c.type||'customer');
-const obTypeLabel=c=>c.type==='supplier'?tr('Supplier'):c.type==='both'?tr('Customer & Supplier'):c.type==='source'?tr('Sub-supplier'):tr('Customer');
+const obTypeLabel=c=>({supplier:tr('Supplier'),both:tr('Customer & Supplier'),source:tr('Sub-supplier'),owner:tr('Partner'),employee:tr('Employee'),expense:tr('Expense')})[c.type]||tr('Customer');
+// Customers and suppliers carry a balance; partners, employees and expense payees only show what was paid / received
+const obIsTrading=c=>['customer','supplier','both','source'].includes(c.type||'customer');
 // What the contact owes us (receivable) and what we owe them (payable), per currency
 const obContactPositions=(c,byCur)=>{
   const t=obPartyType(c);const R={},P={};
@@ -5225,7 +5233,7 @@ function OpsContactStatement({contact:c,sales,bills,bankTx,banks,onBack,onEdit})
     {entries.length===0?<div className="tcard"><div className="empty"><Ico n="customers" size={36}/><div className="empty-t">{tr("No invoices or payments yet")}</div><div className="empty-s">{tr("Invoices in this name and bank transactions with this contact appear here")}</div></div></div>:(<>
       <div className="ct-cards">
         {cards.map(([l,v])=><div key={l} className="ct-card"><div className="ct-card-l">{tr(l)}</div><div className="ct-card-v">{obCurFmt(cur,v)}</div></div>)}
-        <div className={`ct-card ct-bal${s.balance>0.005?' pos':s.balance<-0.005?' neg':''}`}><div className="ct-card-l">{balLabel(s.balance)}</div><div className="ct-card-v">{obCurFmt(cur,Math.abs(s.balance))}</div></div>
+        {obIsTrading(c)&&<div className={`ct-card ct-bal${s.balance>0.005?' pos':s.balance<-0.005?' neg':''}`}><div className="ct-card-l">{balLabel(s.balance)}</div><div className="ct-card-v">{obCurFmt(cur,Math.abs(s.balance))}</div></div>}
       </div>
       {openRows.length>0&&<div className="tcard" style={{marginBottom:16}}>
         <div className="tcard-hdr"><span className="tcard-hdr-t">{tr("Open Documents")}</span></div>
