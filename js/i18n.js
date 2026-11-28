@@ -61,7 +61,7 @@ const I18N_TR={
   // Navigation and screen titles
   'Dashboard':'Gösterge Paneli','Documents':'Belgeler','Invoices':'Faturalar','Quotations':'Teklifler','Purchase Orders':'Satın Alma Siparişleri',
   'Received Invoices':'Alış Faturaları','Management':'Yönetim','Contacts':'Cariler','Projects':'Projeler','Expenses':'Giderler','Incomes':'Gelirler',
-  'Bank':'Banka','Settings':'Ayarlar','Bank Accounts':'Banka Hesapları','Official Records':'Resmi Kayıtlar','Official Account':'Resmi Hesap',
+  'Bank':'Banka','Finance':'Finans','Settings':'Ayarlar','Bank Accounts':'Banka Hesapları','Official Records':'Resmi Kayıtlar','Official Account':'Resmi Hesap',
   'Sales':'Satış','Sales Quotations':'Verilen Teklifler','Sales Invoices':'Satış Faturaları','Procurement':'Satın Alma','Received Quotes':'Alınan Teklifler',
   'Project Management':'Proje Yönetimi','Product Pool':'Ürün Havuzu','CRM':'CRM','Customers':'Müşteriler','Suppliers':'Tedarikçiler',
   'Sales Quotes':'Verilen Teklifler','Purchase Quotes':'Satın Alma Teklifleri','Expense Categories':'Gider Kategorileri','Categories':'Kategoriler',

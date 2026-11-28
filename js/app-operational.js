@@ -28,6 +28,11 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
   const[expenses,setExpenses]=useState([]);
   const[expCats,setExpCats]=useState([]);
   const[documents,setDocuments]=useState([]);
+  // Bank accounts (co.banks, also printed on the PDFs) with their transactions (see BANK at the end of this file)
+  const[bankTx,setBankTx]=useState([]);
+  const[incomeCats,setIncomeCats]=useState([]);
+  const[selectedBankId,setSelectedBankId]=useState(null);
+  const[editingBank,setEditingBank]=useState(null);
   const[cnt,setCnt]=useState({sq:0,si:0,po:0,prj:0});
   const[confirmDlg,setConfirmDlg]=useState(null);
   useEscape(()=>setConfirmDlg(null),!!confirmDlg);
@@ -155,6 +160,8 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
       setExpenses(reNum('exp',next));
     }
     const docs=reNum('docs',load('docs'));if(docs)setDocuments(docs);
+    const btx=load('banktx');if(btx)setBankTx(btx);
+    const icat=load('incomecat');setIncomeCats(icat||INCOME_CATS_DEF.map(nm=>({id:uid(),name:nm})));
     if(cn)setCnt(cn);
     // Once: starter categories for charges on supplier documents. The flag sits in the counters (merged, never lost),
     // so categories deleted afterwards do not come back
@@ -193,6 +200,14 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
   const sProj=d=>save('proj',setProjects,d);
   const sCust=d=>save('cust',setCustomers,d);
   const sDocs=d=>save('docs',setDocuments,d);
+  const sBankTx=d=>save('banktx',setBankTx,d);
+  // Banks save at once, as in Settings; the rest of the company settings is left as stored
+  const setBanks=banks=>{LS.set(ns+'co',{...(LS.get(ns+'co')||{}),banks});setCo(x=>({...x,banks}));};
+  const bank=makeOpsBankActions({banks:co.banks||[],setBanks,bankTx,sBankTx,showToast,go,prev,setCur,txView:'bank_tx_form',fxView:'bank_fx_form',
+    docs:{invoice:{list:salesInvoices,set:sSI,unpaid:'sent'},received:{list:receivedInvoices,set:sRI,unpaid:'unpaid'}}});
+  // The bank screens read a document's customer as client.name and its supplier as supplier
+  const bankInvoices=salesInvoices.map(d=>({...d,client:{...(d.client||{}),name:(d.client&&(d.client.company||d.client.contact))||''}}));
+  const bankReceived=receivedInvoices.map(d=>({...d,supplier:d.supplierCompany||''}));
 
   // ── DOCUMENT NUMBERS ──
   // PREFIX + 4 digits (SQ0001), using the prefix and start number from Settings → Numbering.
@@ -3849,12 +3864,12 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
       {company:c=>c.company||c.contact,contact:c=>c.contact,email:c=>c.email,phone:c=>c.phone,type:typeLabel});
     const bulk=useBulkSelect(f.map(c=>c.id));
     const picked=f.filter(c=>bulk.has(c.id));
-    // A contact named on any sales or purchase document is kept by the bulk delete
+    // A contact named on any sales or purchase document or bank transaction is kept by the bulk delete
     const inUse=c=>{
       const n=normName(c.company);
       const named=d=>!!n&&normName(d.client&&d.client.company)===n;
       const supplied=d=>d.supplierId===c.id||(!!n&&normName(d.supplierCompany)===n);
-      return salesQuotes.some(named)||salesInvoices.some(named)||[...purchaseQuotes,...purchaseOrders,...receivedInvoices,...srcQuotes,...srcInvoices].some(supplied);
+      return salesQuotes.some(named)||salesInvoices.some(named)||[...purchaseQuotes,...purchaseOrders,...receivedInvoices,...srcQuotes,...srcInvoices].some(supplied)||bankTx.some(t=>t.contactId===c.id);
     };
     const pickedFree=picked.filter(c=>!inUse(c));
     const bulkDelete=()=>{
@@ -3893,7 +3908,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
             <td style={{color:'var(--g600)',fontSize:12}}>{typeLabel(c)}{c.groupCompany&&(c.type==='supplier'||c.type==='both')&&<span className="mt-tag ok" style={{marginLeft:6}}>{tr("Group")}</span>}</td>
             <td><div className="aw">
               <button className="ab" onClick={()=>{setCur(c);go('cust_form');}}><Ico n="edit"/></button>
-              <button className="ab danger" onClick={()=>inUse(c)?uiAlert(tr('"{0}" appears on documents, so it cannot be deleted.',c.company||c.contact)):askConfirm(tr("Delete \"{0}\"?", c.company||c.contact),()=>{sCust(customers.filter(x=>x.id!==c.id));showToast(tr('Deleted'));})}><Ico n="trash"/></button>
+              <button className="ab danger" onClick={()=>inUse(c)?uiAlert(tr('"{0}" appears on documents or bank transactions, so it cannot be deleted.',c.company||c.contact)):askConfirm(tr("Delete \"{0}\"?", c.company||c.contact),()=>{sCust(customers.filter(x=>x.id!==c.id));showToast(tr('Deleted'));})}><Ico n="trash"/></button>
             </div></td>
           </tr>)}</tbody>
         </table><Pagination total={f.length} page={pg} pageSize={ps} onPageChange={setPg} onPageSizeChange={v=>{setPs(v);setPg(1);}}/></div>
@@ -4335,6 +4350,9 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
     {k:'product_pool',ico:'pool',lbl:tr('Product Pool'),cnt:poolItems.length},
     {k:'expenses',ico:'expense',lbl:tr('Expenses'),cnt:expenses.length+invoiceCharges.length,col:'ops_exp'},
     {div:true},
+    {group:tr('Finance')},
+    {k:'bank',ico:'bank',lbl:tr('Bank'),cnt:(co.banks||[]).length,col:'ops_banktx'},
+    {div:true},
     {group:tr('CRM')},
     {k:'customers',ico:'customers',lbl:tr('Customers'),cnt:customers.length,col:'ops_cust'},
     {k:'documents',ico:'file',lbl:tr('Documents'),cnt:documents.length,col:'ops_docs'},
@@ -4343,9 +4361,10 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
 
   // Sidebar + page header menu: Dashboard first, then the sections above
   const NAV=[{k:'home',ico:'home',lbl:tr('Dashboard')},...SB];
-  const isNav=k=>view===k||view===k+'_form'||view===k+'_preview'||(k==='expenses'&&(view==='proj_expenses'||view==='pexp_form'));
+  const isNav=k=>view===k||view===k+'_form'||view===k+'_preview'||(k==='expenses'&&(view==='proj_expenses'||view==='pexp_form'))||(k==='bank'&&view.startsWith('bank_'));
 
-  const titles={home:tr('Dashboard'),proj_expenses:tr('Expenses'),cost_estimates:tr('Approximate Cost'),sales_quotes:tr('Sales Quotations'),sales_invoices:tr('Sales Invoices'),purchase_quotes:tr('Received Quotes'),purchase_orders:tr('Purchase Orders'),received_invoices:tr('Received Invoices'),source_quotes:tr('Sub-supplier Quotes'),source_invoices:tr('Sub-supplier Invoices'),projects:tr('Projects'),proj_detail:(cur&&cur.name)||tr('Project'),proj_matching:(cur&&cur.name)||tr('Project'),product_pool:tr('Product Pool'),expenses:tr('Expenses'),customers:tr('Customers'),documents:tr('Documents'),settings:tr('Settings'),exp_cats:tr('Expense Categories')};
+  const selectedBank=(co.banks||[]).find(b=>b.id===selectedBankId)||null;
+  const titles={home:tr('Dashboard'),proj_expenses:tr('Expenses'),cost_estimates:tr('Approximate Cost'),sales_quotes:tr('Sales Quotations'),sales_invoices:tr('Sales Invoices'),purchase_quotes:tr('Received Quotes'),purchase_orders:tr('Purchase Orders'),received_invoices:tr('Received Invoices'),source_quotes:tr('Sub-supplier Quotes'),source_invoices:tr('Sub-supplier Invoices'),projects:tr('Projects'),proj_detail:(cur&&cur.name)||tr('Project'),proj_matching:(cur&&cur.name)||tr('Project'),product_pool:tr('Product Pool'),expenses:tr('Expenses'),customers:tr('Customers'),documents:tr('Documents'),settings:tr('Settings'),exp_cats:tr('Expense Categories'),bank:tr('Bank Accounts')};
 
   dirtyCheckRef.current=null;
   if(view!=='settings')settingsDraftRef.current=null;
@@ -4356,7 +4375,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
       <div className="main">
         <div className="fh-slot"/>
         <React.Fragment key={navSeq}>
-        {!['sales_invoice_edit','received_invoice_form','proj_detail','proj_matching','sales_quote_preview','sales_invoice_preview','pq_preview','po_preview','ri_preview','sales_quote_form','sales_invoice_form','pq_form','po_form','ri_form','source_quotes_form','source_invoices_form','cost_estimates_form','proj_form','exp_form','pexp_form','cust_form','exp_cats','exp_import'].includes(view)&&
+        {!['sales_invoice_edit','received_invoice_form','proj_detail','proj_matching','sales_quote_preview','sales_invoice_preview','pq_preview','po_preview','ri_preview','sales_quote_form','sales_invoice_form','pq_form','po_form','ri_form','source_quotes_form','source_invoices_form','cost_estimates_form','proj_form','exp_form','pexp_form','cust_form','exp_cats','exp_import','bank_detail','bank_tx_form','bank_fx_form'].includes(view)&&
           <PageHeader sb={NAV} isActive={isNav} onGo={goGuarded} session={session} title={titles[view]||''}>
             {view==='cost_estimates'&&<Btn v="bp bsm" onClick={()=>{setCur(mkCostEst());go('cost_estimates_form');}}><Ico n="plus"/>{tr("New Approximate Cost")}</Btn>}
             {view==='sales_quotes'&&<Btn v="bp bsm" onClick={()=>{setCur({...mkSalesQuote(null,0),number:docNum('sq')});go('sales_quote_form');}}><Ico n="plus"/>{tr("New Quotation")}</Btn>}
@@ -4371,6 +4390,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
             {view==='expenses'&&<div style={{display:'flex',gap:7}}><Btn v="bgh bsm" onClick={()=>go('exp_cats')}><Ico n="tag"/>{tr("Categories")}</Btn><Btn v="bp bsm" onClick={()=>{setCur(mkExpense());go('exp_form');}}><Ico n="plus"/>{tr("New Expense")}</Btn></div>}
             {view==='proj_expenses'&&<div style={{display:'flex',gap:7}}><Btn v="bgh bsm" onClick={()=>go('exp_cats')}><Ico n="tag"/>{tr("Categories")}</Btn><Btn v="bp bsm" onClick={()=>{setCur(mkProjExpense());go('pexp_form');}}><Ico n="plus"/>{tr("New Project Expense")}</Btn></div>}
             {view==='customers'&&<Btn v="bp bsm" onClick={()=>{setCur({id:null,contact:'',email:'',phone:'',address:'',company:'',notes:'',type:'customer'});go('cust_form');}}><Ico n="plus"/>{tr("New Customer")}</Btn>}
+            {view==='bank'&&<Btn v="bp bsm" onClick={()=>setEditingBank({id:null,accountName:'',accountNumber:'',iban:'',bic:'',currency:'GBP',openingBalance:'',isDefault:!(co.banks||[]).length})}><Ico n="plus"/>{tr("New Account")}</Btn>}
             {view==='documents'&&<Btn v="bp bsm" onClick={()=>{setDocToEdit({id:null,name:'',category:'',file:'',fileType:'',uploadDate:td()});setShowDocForm(true);}}><Ico n="plus"/>{tr("Upload Document")}</Btn>}
           </PageHeader>
         }
@@ -4395,6 +4415,13 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
         {view==='customers'&&<S.CustomersView/>}
         {view==='documents'&&<S.DocumentsView/>}
         {view==='settings'&&<S.OpsSettings/>}
+        {view==='bank'&&<OpsBankAccounts banks={co.banks||[]} accountBalance={bank.accountBalance} onOpen={b=>{setSelectedBankId(b.id);go('bank_detail');}} onEdit={b=>setEditingBank(b)} onDelete={bank.deleteBank} onSetDefault={bank.setDefaultBank}/>}
+        {view==='bank_detail'&&selectedBank&&<OpsBankLedger account={selectedBank} banks={co.banks||[]} transactions={bankTx.filter(t=>t.accountId===selectedBank.id)} onBack={()=>go('bank')}
+          onNew={()=>{setCur({id:null,accountId:selectedBank.id,date:td(),type:'in',amount:'',category:'',description:'',reference:'',linkedDoc:null});go('bank_tx_form');}}
+          onExchange={()=>{setCur({id:null,date:td(),fromAccountId:selectedBank.id,toAccountId:((co.banks||[]).find(b=>b.id!==selectedBank.id)||{}).id||'',sold:'',rate:'',fee:'',feeCategory:'',received:'',reference:'',description:''});go('bank_fx_form');}}
+          onEdit={bank.editTx} onDelete={bank.handleDeleteBankTx}/>}
+        {view==='bank_fx_form'&&cur&&<OpsFxForm fx={cur} banks={co.banks||[]} cats={expCats} accountBalance={bank.accountBalance} onSave={bank.handleSaveFx} onCancel={()=>go(prev)} onList={()=>goGuarded('bank')} dirtyRef={dirtyCheckRef}/>}
+        {view==='bank_tx_form'&&cur&&(co.banks||[]).some(b=>b.id===cur.accountId)&&<OpsBankTxForm tx={cur} account={(co.banks||[]).find(b=>b.id===cur.accountId)} cats={expCats} incomeCats={incomeCats} contacts={customers} bankTx={bankTx} invoices={bankInvoices} receivedInvoices={bankReceived} onSave={bank.handleSaveBankTx} onCancel={()=>go(prev)} onList={()=>goGuarded('bank')} dirtyRef={dirtyCheckRef}/>}
         {/* FORMS */}
         {view==='sales_quote_form'&&cur&&<S.SalesQuoteForm quote={cur} onSave={handleSaveSQ} onCancel={()=>go('sales_quotes')}/>}
         {view==='sales_invoice_form'&&cur&&<S.SalesInvoiceForm invoice={cur} onSave={handleSaveSI} onCancel={()=>go(cur.quoteId?'sales_quotes':'sales_invoices')}/>}
@@ -4418,6 +4445,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
         </React.Fragment>
       </div>
       {toast&&<div className="toast">{toast}</div>}
+      {editingBank&&<OpsBankAccountModal bank={editingBank} onSave={b=>{bank.saveBank(b);setEditingBank(null);}} onCancel={()=>setEditingBank(null)}/>}
       {confirmDlg&&<div className="gdlg-bg" style={{zIndex:9999}} onClick={()=>setConfirmDlg(null)}>
         <div className="glass gdlg" role="alertdialog" aria-modal="true" onClick={e=>e.stopPropagation()}>
           <p className="gdlg-msg">{confirmDlg.msg}</p>
@@ -4504,5 +4532,593 @@ function ExpenseForm({exp:init,expCats,projects,mkExpense,onSave,onSaveAndNew,on
       <div style={{marginTop:12}}><Fld label={tr("Notes")}><textarea value={e.notes||''} onChange={x=>s('notes',x.target.value)} rows={2} className="fi"/></Fld></div>
     </div>
     <div className="fact"><Btn v="bgh bsm" onClick={_handleCancel}>{tr("Cancel")}</Btn>{!e.id&&<Btn v="bgh bsm" onClick={handleSaveAndNew}><Ico n="plus"/>{tr('Save & New')}</Btn>}<Btn v="bp bsm" onClick={()=>onSave(normExp(e))}>{tr("Save")}</Btn></div>
+  </div></div>);
+}
+
+// ==========================
+// BANK (Sales & Procurement)
+// ==========================
+// The Sales & Procurement portal's own bank module: accounts are co.banks (also printed on the PDFs), transactions
+// are ops_banktx, payments settle sales invoices (ops_si) and received invoices (ops_ri). It started as a copy of the
+// Official portal's bank module and is kept separate on purpose: a change to one does not touch the other.
+// Transaction / allocation shapes are the same as there (tx.allocations=[{type:'invoice'|'received',id,number,amount}]).
+const OB_CONTACT_TYPES=[['customer','Customer'],['supplier','Supplier'],['both','Customer & Supplier'],['employee','Employee'],['owner','Owner'],['expense','Expense']];
+const obContactTypeLabel=(t,en)=>{const l=(OB_CONTACT_TYPES.find(([k])=>k===(t||'customer'))||[])[1]||'Customer';return en?l:tr(l);}; // en: for Excel exports
+const obContactName=c=>c.company||c.contact||'';
+const obR2=n=>Math.round(n*100)/100;
+const obDocTotal=d=>docTotals(d).total; // with discount and VAT
+const obDocKey=(type,id)=>type+':'+id;
+const obTxAllocs=t=>t.allocations||(t.linkedDoc&&t.linkedDoc.id?[{type:t.linkedDoc.type,id:t.linkedDoc.id,number:t.linkedDoc.number,amount:+t.amount}]:[]);
+const obAllocatedByDoc=(txs,excludeTxId)=>{
+  const m={};
+  txs.forEach(t=>{if(t.id===excludeTxId)return;obTxAllocs(t).forEach(a=>{const k=obDocKey(a.type,a.id);m[k]=(m[k]||0)+(+a.amount||0);});});
+  return m;
+};
+const obCurFmt=(cur,n)=>`${n<0?'-':''}${CURR[cur]||''}${fmt(Math.abs(n))}`;
+
+// Account, transaction and exchange actions; docs={invoice:{list,set,unpaid},received:{list,set,unpaid}}, where unpaid is
+// the status a document goes back to when its payments are removed. txView / fxView: the form views.
+function makeOpsBankActions({banks,setBanks,bankTx,sBankTx,docs,showToast,go,prev,setCur,txView,fxView}){
+  const saveBank=bank=>{
+    const idx=banks.findIndex(b=>b.id===bank.id);
+    let next=idx>=0?banks.map((b,i)=>i===idx?bank:b):[...banks,bank];
+    if(bank.isDefault)next=next.map(b=>({...b,isDefault:b.id===bank.id}));
+    setBanks(next);
+  };
+  // Paid / Partially Paid follow the payments allocated to a document. Only documents touched by the
+  // change are updated, so statuses set by hand on other documents (e.g. old records) are left alone.
+  const syncDocStatuses=(nextTx,refs)=>{
+    if(!refs.length)return;
+    const alloc=obAllocatedByDoc(nextTx);
+    const keys=new Set(refs.map(r=>obDocKey(r.type,r.id)));
+    ['invoice','received'].forEach(type=>{
+      const g=docs[type];
+      if(!g||!refs.some(r=>r.type===type))return;
+      const next=g.list.map(d=>{
+        if(!keys.has(obDocKey(type,d.id)))return d;
+        const paid=alloc[obDocKey(type,d.id)]||0;
+        const status=paid>0.005&&paid>=obDocTotal(d)-0.005?'paid':paid>0.005?'partial':(d.status==='paid'||d.status==='partial'?g.unpaid:d.status);
+        return status===d.status?d:{...d,status};
+      });
+      if(next.some((d,i)=>d!==g.list[i]))g.set(next);
+    });
+  };
+  const deleteBank=async(id)=>{
+    // A currency exchange goes as a whole, so the other account is not left with half of it; the payments
+    // that go with the account give their documents back their unpaid amount
+    const fxIds=new Set(bankTx.filter(t=>t.fx&&(t.accountId===id||t.fx.fromAccountId===id||t.fx.toAccountId===id)).map(t=>t.fx.id));
+    const gone=t=>t.accountId===id||(t.fx&&fxIds.has(t.fx.id));
+    const removed=bankTx.filter(gone);
+    const refs=removed.flatMap(obTxAllocs).filter(a=>a.type==='invoice'||a.type==='received');
+    const paidDocs=new Set(refs.map(a=>obDocKey(a.type,a.id))).size;
+    const otherFx=new Set(removed.filter(t=>t.fx&&t.accountId!==id).map(t=>t.fx.id)).size;
+    const msg=[tr('Delete this bank account? Its transactions will also be deleted.'),
+      paidDocs&&tr('{0} invoice(s) paid through this account will show as unpaid again.',paidDocs),
+      otherFx&&tr('{0} currency exchange(s) with other accounts will also be removed from those accounts.',otherFx)].filter(Boolean).join('\n\n');
+    if(!(await askGlobalConfirm(msg,{confirmLabel:tr('Delete')})))return;
+    setBanks(banks.filter(b=>b.id!==id));
+    const next=bankTx.filter(t=>!gone(t));
+    sBankTx(next);
+    syncDocStatuses(next,refs);
+    showToast(tr('Deleted'));
+  };
+  const setDefaultBank=id=>setBanks(banks.map(b=>({...b,isDefault:b.id===id})));
+  const accountBalance=bank=>+(bank.openingBalance||0)+bankTx.filter(t=>t.accountId===bank.id).reduce((s,t)=>s+(t.type==='in'?+t.amount:-t.amount),0);
+  // A cross-currency payment (tx.xpay) is one figure on the statement (xpay.total). The bank fee is split
+  // into its own expense row (xpayLeg 'fee'), the payment row (xpayLeg 'pay') carries the rest; together
+  // they still net to the statement figure. Out: £1,287.09 = £1,265.50 payment + £21.59 fee.
+  const handleSaveBankTx=txIn=>{
+    const fresh=!txIn.id;
+    const{xpayLeg,...base}=txIn;
+    const saved=fresh?{...base,id:uid()}:base;
+    const prevTx=fresh?null:bankTx.find(t=>t.id===saved.id);
+    const prevFee=prevTx&&prevTx.xpay?bankTx.find(t=>t.xpayLeg==='fee'&&t.xpay&&t.xpay.id===prevTx.xpay.id):null;
+    const legs=[saved];
+    if(saved.xpay){
+      const x=saved.xpay;
+      const accC=(banks.find(b=>b.id===saved.accountId)||{}).currency||'GBP';
+      saved.amount=obR2(saved.type==='out'?x.total-x.fee:x.total+x.fee);saved.xpayLeg='pay';
+      if(x.fee)legs.push({id:(prevFee&&prevFee.id)||uid(),accountId:saved.accountId,date:saved.date,kind:'expense',type:'out',amount:x.fee,category:x.feeCategory,
+        description:`Payment fee · ${saved.type==='out'?accC+' → '+x.currency:x.currency+' → '+accC}${saved.contactName?' · '+saved.contactName:''}`,reference:saved.reference||'',contactId:'',contactName:'',linkedDoc:null,allocations:[],xpay:x,xpayLeg:'fee'});
+    }else delete saved.xpay;
+    const drop=new Set([saved.id,prevFee&&prevFee.id].filter(Boolean));
+    const next=[...bankTx.filter(t=>!drop.has(t.id)),...legs];
+    sBankTx(next);
+    syncDocStatuses(next,[...(prevTx?obTxAllocs(prevTx):[]),...txAllocs(saved)]);
+    showToast(tr('Saved ✓'));
+    go(prev);
+  };
+  const handleDeleteBankTx=async(t)=>{
+    if(t.fx){
+      // Both legs of a currency exchange go together, so balances never end up one-sided
+      if(!(await askGlobalConfirm(tr('Delete this currency exchange? It is removed from both accounts.'),{confirmLabel:tr('Delete')})))return;
+      sBankTx(bankTx.filter(x=>!(x.fx&&x.fx.id===t.fx.id)));
+      showToast(tr('Deleted'));
+      return;
+    }
+    if(t.xpay){
+      if(!(await askGlobalConfirm(tr('Delete this payment? Its fee row is removed too.'),{confirmLabel:tr('Delete')})))return;
+      const pay=bankTx.find(x=>x.xpay&&x.xpay.id===t.xpay.id&&x.xpayLeg==='pay');
+      const next=bankTx.filter(x=>!(x.xpay&&x.xpay.id===t.xpay.id));
+      sBankTx(next);syncDocStatuses(next,pay?obTxAllocs(pay):[]);showToast(tr('Deleted'));
+      return;
+    }
+    if(!(await askGlobalConfirm(tr('Delete this transaction?'),{confirmLabel:tr('Delete')})))return;
+    const next=bankTx.filter(x=>x.id!==t.id);
+    sBankTx(next);
+    syncDocStatuses(next,obTxAllocs(t));
+    showToast(tr('Deleted'));
+  };
+  // Currency exchange (e.g. USD → EUR) is stored as linked transactions sharing fx.id (fxLeg marks the role):
+  //  out: money out of the source account (sold)
+  //  in:  gross amount into the target account (received + fee)
+  //  fee: the fee out of the target account, as an expense in its category (e.g. Bank Fee)
+  // The statement shows the net figure (EUR 75.00 × 0.834676 − £0.38 fee = £62.22); in − fee nets to it,
+  // so balances still match. The conversion itself is neither income nor expense, so out/in carry no category.
+  const handleSaveFx=f=>{
+    const from=banks.find(b=>b.id===f.fromAccountId);
+    const to=banks.find(b=>b.id===f.toAccountId);
+    const fee=Math.round(+(f.fee||0)*100)/100;
+    const fx={id:f.id||uid(),fromAccountId:f.fromAccountId,toAccountId:f.toAccountId,
+      fromCurrency:(from&&from.currency)||'GBP',toCurrency:(to&&to.currency)||'GBP',
+      sold:+f.sold,rate:+f.rate,fee,feeCategory:fee?f.feeCategory:'',received:+f.received,note:(f.description||'').trim()};
+    const prevLegs=bankTx.filter(t=>t.fx&&t.fx.id===fx.id);
+    const legId=leg=>((prevLegs.find(t=>t.fxLeg===leg)||{}).id)||uid();
+    const common={date:f.date,reference:(f.reference||'').trim(),linkedDoc:null,fx};
+    const legs=[
+      {...common,id:legId('out'),fxLeg:'out',accountId:fx.fromAccountId,type:'out',amount:fx.sold,description:fx.note,category:''},
+      {...common,id:legId('in'),fxLeg:'in',accountId:fx.toAccountId,type:'in',amount:Math.round((fx.received+fee)*100)/100,description:fx.note,category:''},
+    ];
+    if(fee)legs.push({...common,id:legId('fee'),fxLeg:'fee',accountId:fx.toAccountId,type:'out',amount:fee,
+      description:`Exchange fee · ${fx.fromCurrency} → ${fx.toCurrency}`,category:fx.feeCategory});
+    sBankTx([...bankTx.filter(t=>!(t.fx&&t.fx.id===fx.id)),...legs]);
+    showToast(tr('Exchange saved'));
+    go(prev);
+  };
+  const fxFormState=t=>({id:t.fx.id,date:t.date,fromAccountId:t.fx.fromAccountId,toAccountId:t.fx.toAccountId,
+    sold:String(t.fx.sold),rate:String(t.fx.rate),fee:t.fx.fee?String(t.fx.fee):'',feeCategory:t.fx.feeCategory||'',received:String(t.fx.received),
+    reference:t.reference||'',description:t.fx.note!=null?t.fx.note:(t.description||'')});
+  // Rows of linked groups open the form of the whole group
+  const editTx=t=>{
+    if(t.fx){setCur(fxFormState(t));go(fxView);return;}
+    if(t.xpayLeg==='fee'){const pay=bankTx.find(x=>x.xpay&&x.xpay.id===t.xpay.id&&x.xpayLeg==='pay');if(pay){setCur(pay);go(txView);}return;}
+    setCur(t);go(txView);
+  };
+  return{saveBank,deleteBank,setDefaultBank,accountBalance,handleSaveBankTx,handleDeleteBankTx,handleSaveFx,editTx};
+}
+
+function OpsBankAccountModal({bank,onSave,onCancel}){
+  const[b,setB]=useState(bank);
+  useEscape(onCancel);
+  const s=(k,v)=>setB(d=>({...d,[k]:v}));
+  return(<div className="gdlg-bg" style={{zIndex:1000}} onClick={onCancel}>
+    <div className="glass gmodal" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()} style={{width:500,maxWidth:'90vw'}}>
+      <div className="gmodal-t">{b.id?tr('Edit Bank Account'):tr('New Bank Account')}</div>
+      <div style={{marginBottom:12}}><Fld label={tr("Account Name")}><input value={b.accountName||''} onChange={e=>s('accountName',e.target.value)} className="fi"/></Fld></div>
+      <div className="fg g2" style={{marginBottom:12}}>
+        <Fld label={tr("Account Number")}><input value={b.accountNumber||''} onChange={e=>s('accountNumber',e.target.value)} className="fi"/></Fld>
+        <Fld label={tr("BIC")}><input value={b.bic||''} onChange={e=>s('bic',e.target.value)} className="fi"/></Fld>
+      </div>
+      <div style={{marginBottom:12}}><Fld label={tr("IBAN")}><input value={b.iban||''} onChange={e=>s('iban',e.target.value)} className="fi"/></Fld></div>
+      <div className="fg g2" style={{marginBottom:12}}>
+        <Fld label={tr("Currency")}><select value={b.currency||'GBP'} onChange={e=>s('currency',e.target.value)} className="fi">{Object.entries(CURR).map(([c,v])=><option key={c} value={c}>{c} ({v})</option>)}</select></Fld>
+        <Fld label={tr("Opening Balance")}><input type="number" value={b.openingBalance||''} onChange={e=>s('openingBalance',e.target.value)} className="fi" placeholder="0.00" step=".01"/></Fld>
+      </div>
+      <div style={{marginBottom:16}}>
+        <Fld label={tr("Opening Balance Date")}><input type="date" value={b.openingBalanceDate||''} onChange={e=>s('openingBalanceDate',e.target.value)} className="fi"/></Fld>
+      </div>
+      <div style={{marginBottom:16}}>
+        <label style={{display:'flex',alignItems:'center',gap:8,fontSize:13,cursor:'pointer'}}>
+          <input type="checkbox" checked={b.isDefault||false} onChange={e=>s('isDefault',e.target.checked)}/>
+          <span>{tr("Set as default bank account")}</span>
+        </label>
+      </div>
+      <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
+        <Btn v="bgh bsm" onClick={onCancel}>{tr("Cancel")}</Btn>
+        <Btn v="bp bsm" onClick={()=>onSave({...b,id:b.id||uid(),accountName:toTitleCase(b.accountName),iban:(b.iban||'').trim().toUpperCase(),bic:(b.bic||'').trim().toUpperCase()})}>{tr("Save")}</Btn>
+      </div>
+    </div>
+  </div>);
+}
+
+function OpsBankAccounts({banks,accountBalance,onOpen,onEdit,onDelete,onSetDefault}){
+  return(<div className="content">
+    <ListTools onExport={()=>exportExcel([['Account Name','Account Number','IBAN','BIC','Currency','Balance','Default'],...banks.map(b=>[b.accountName||'',b.accountNumber||'',b.iban||'',b.bic||'',b.currency||'',accountBalance(b),b.isDefault?'Yes':'No'])],'bank-accounts')}/>
+    {banks.length===0?(
+      <div className="tcard"><div className="empty"><Ico n="bank" size={40}/><div className="empty-t">{tr("No bank accounts yet")}</div><div className="empty-s">{tr("Add a bank account to start tracking transactions")}</div></div></div>
+    ):(
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(280px,1fr))',gap:14}}>
+        {banks.map(bank=>{
+          const bal=accountBalance(bank);
+          return(<div key={bank.id} style={{background:'var(--white)',border:'1px solid var(--g200)',borderRadius:10,padding:20,cursor:'pointer'}} onClick={()=>onOpen(bank)}>
+            <div style={{display:'flex',alignItems:'center',marginBottom:10}}>
+              <Ico n="bank" size={16} style={{color:'var(--gm-500)'}}/>
+              <div style={{fontSize:14,fontWeight:700,color:'var(--g900)',marginLeft:8}}>{bank.accountName||tr('Unnamed Account')}</div>
+              {bank.isDefault&&<span style={{marginLeft:8,fontSize:10,fontWeight:700,padding:'2px 8px',borderRadius:10,background:'var(--greenl)',color:'var(--green)'}}>{tr("DEFAULT")}</span>}
+            </div>
+            <div style={{fontSize:22,fontWeight:800,color:bal<0?'var(--red)':'var(--g900)',marginBottom:4}}>{CURR[bank.currency]||'£'}{fmt(bal)}</div>
+            {(bank.accountNumber||bank.iban||bank.bic)?(
+              <dl style={{display:'grid',gridTemplateColumns:'auto 1fr',columnGap:10,rowGap:3,margin:'0 0 14px',fontSize:12}}>
+                {[['Account Number',bank.accountNumber],['IBAN',bank.iban],['BIC',bank.bic]].filter(([,v])=>v).map(([k,v])=>(<React.Fragment key={k}>
+                  <dt style={{color:'var(--g500)'}}>{tr(k)}</dt>
+                  <dd style={{margin:0,color:'var(--g700)',fontWeight:500,fontVariantNumeric:'tabular-nums',overflowWrap:'anywhere'}}>{v}</dd>
+                </React.Fragment>))}
+              </dl>
+            ):<div style={{fontSize:12,color:'var(--g500)',marginBottom:14}}>{tr('No account number')}</div>}
+            <div style={{display:'flex',alignItems:'center',gap:6}} onClick={e=>e.stopPropagation()}>
+              {!bank.isDefault&&<button onClick={()=>onSetDefault(bank.id)} style={{padding:'4px 10px',fontSize:11,fontWeight:600,background:'var(--g100)',border:'none',borderRadius:6,cursor:'pointer',color:'var(--g700)'}}>{tr("Set Default")}</button>}
+              <div style={{flex:1}}/>
+              <button onClick={()=>onEdit(bank)} className="ab"><Ico n="edit"/></button>
+              <button onClick={()=>onDelete(bank.id)} className="ab danger"><Ico n="trash"/></button>
+            </div>
+          </div>);
+        })}
+      </div>
+    )}
+  </div>);
+}
+
+const obFxRateStr=r=>(+r).toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:6});
+// Statement-style detail line for a currency exchange leg: "FX Rate EUR 1 = GBP 0.834676, Fee: £0.38"
+const obFxDetail=fx=>`FX Rate ${fx.fromCurrency} 1 = ${fx.toCurrency} ${obFxRateStr(fx.rate)}${fx.fee?`, Fee: ${CURR[fx.toCurrency]||''}${fmt(+fx.fee)}`:''}`;
+
+function OpsBankLedger({account,banks,transactions,onBack,onNew,onExchange,onEdit,onDelete}){
+  const[q,setQ]=useState('');
+  const[dateFrom,setDateFrom]=useState('');
+  const[dateTo,setDateTo]=useState('');
+  const{sort,onSort}=useSort();
+  const {pg,ps,setPg,setPs}=usePagination(JSON.stringify({q,dateFrom,dateTo,sort}));
+
+  const openingEntry={id:'__opening__',date:account.openingBalanceDate||'',description:'Opening Balance',category:null,reference:'',linkedDoc:null,type:'in',amount:+(account.openingBalance||0),isOpening:true};
+  // Same date + reference order as the default table view, so the running balance reads cleanly top to bottom
+  const sorted=[openingEntry,...transactions].sort((a,b)=>{
+    if(a.date!==b.date)return a.date<b.date?-1:1;
+    if(a.isOpening)return -1;
+    if(b.isOpening)return 1;
+    return natCmp(a.reference,b.reference);
+  });
+  let running=0;
+  const withBalance=sorted.map(t=>{
+    running+=t.type==='in'?+t.amount:-t.amount;
+    return{...t,balance:running};
+  });
+
+  // The exchange's own legs (out/in); its fee leg is shown as an ordinary expense row
+  const isFx=t=>t.fx&&t.fxLeg!=='fee';
+  const fxTitle=t=>isFx(t)?`${t.fx.fromCurrency} → ${t.fx.toCurrency}${t.description?' · '+t.description:''}`:t.description;
+  // The other side of an exchange, shown under the amount like a bank statement does
+  const fxCounter=t=>t.type==='out'?`${CURR[t.fx.toCurrency]||''}${fmt(+t.fx.received)}`:`${CURR[t.fx.fromCurrency]||''}${fmt(+t.fx.sold)}`;
+  const fxOther=t=>(banks||[]).find(b=>b.id===(t.type==='out'?t.fx.toAccountId:t.fx.fromAccountId));
+  // Cross-currency payment row: rate/fee line and the amount in the contact's currency, as on the statement
+  const isXpay=t=>t.xpay&&t.xpayLeg==='pay';
+  const xpayDetail=t=>`FX Rate ${account.currency||'GBP'} 1 = ${t.xpay.currency} ${obFxRateStr(t.xpay.rate)}${t.xpay.fee?`, Fee: ${curSym}${fmt(t.xpay.fee)}`:''}`;
+  const xpayAmt=t=>`${CURR[t.xpay.currency]||''}${fmt(t.xpay.amount)}`;
+
+  const filtered=withBalance.filter(t=>{
+    if(q&&![fxTitle(t),t.reference,t.category,t.contactName].some(x=>(x||'').toLowerCase().includes(q.toLowerCase())))return false;
+    if(dateFrom&&t.date<dateFrom)return false;
+    if(dateTo&&t.date>dateTo)return false;
+    return true;
+  });
+  const totalIn=filtered.filter(t=>!t.isOpening).reduce((s,t)=>s+(t.type==='in'?+t.amount:0),0);
+  const totalOut=filtered.filter(t=>!t.isOpening).reduce((s,t)=>s+(t.type==='out'?+t.amount:0),0);
+  const curSym=CURR[account.currency]||'£';
+
+  const linkLabel=t=>{
+    if(t.fxLeg==='fee'||t.xpayLeg==='fee')return 'FX fee';
+    if(t.fx){const o=fxOther(t);return `${t.type==='out'?'To':'From'} ${(o&&o.accountName)||t.fx[t.type==='out'?'toCurrency':'fromCurrency']}`;}
+    const al=obTxAllocs(t);
+    return al.length?al.map(x=>x.number).filter(Boolean).join(', ')||null:null; // document numbers alone are enough
+  };
+  // Fed newest-first so rows with equal keys keep the reverse-chronological order the balances were built in
+  const shown=sortRows([...filtered].reverse(),sort,{date:t=>t.date,no:t=>t.reference,contact:t=>t.contactName,desc:fxTitle,
+    category:t=>isFx(t)?'Currency Exchange':t.category,linked:linkLabel,in:t=>t.type==='in'?+t.amount:0,out:t=>t.type==='out'?+t.amount:0,balance:t=>t.balance});
+
+  return(<div className="content">
+    <FormHeader parent={'bank'} onBack={onBack} title={<>{account.accountName||tr('Bank Account')}</>} meta={<><span style={{fontSize:13,fontWeight:700,color:'var(--g600)'}}>{tr("Current: {0}{1}", curSym, fmt(running))}</span></>}>
+      {(banks||[]).length>1&&<Btn v="bgh bsm" onClick={onExchange}><Ico n="convert"/>{tr("Exchange")}</Btn>}
+      <Btn v="bp bsm" onClick={onNew}><Ico n="plus"/>{tr("New Transaction")}</Btn>
+    </FormHeader>
+    <ListTools q={q} onQ={setQ} placeholder={tr("Search description, reference...")} active={[dateFrom,dateTo].filter(Boolean).length} onClear={()=>{setDateFrom('');setDateTo('');}}
+      extra={filtered.length>0&&<span className="lt-note">{tr("In: {0}{1} · Out: {2}{3}", curSym, fmt(totalIn), curSym, fmt(totalOut))}</span>}
+      onExport={()=>exportExcel([['Date','Contact','Description','Category','Linked','In','Out','Balance'],...filtered.map(t=>[t.date||'',t.contactName||'',isFx(t)?`${fxTitle(t)} (${obFxDetail(t.fx)}; ${t.type==='out'?'received':'sold'} ${fxCounter(t)})`:isXpay(t)?`${t.description||''} (${xpayAmt(t)}; ${xpayDetail(t)})`:(t.description||''),isFx(t)?'Currency Exchange':(t.category||''),linkLabel(t)||'',t.type==='in'?+t.amount:'',t.type==='out'?+t.amount:'',t.balance])],`bank-${(account.accountName||'account').toLowerCase().replace(/[^a-z0-9]+/g,'-')}`)}>
+      <FilterField label={tr("From")}><input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)}/></FilterField>
+      <FilterField label={tr("To")}><input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)}/></FilterField>
+    </ListTools>
+    <div className="tcard"><table className="dt dt-fit" data-grow="3">
+      <thead><tr>
+        <SortTh k="date" sort={sort} onSort={onSort}>{tr("Date")}</SortTh>
+        <SortTh k="contact" sort={sort} onSort={onSort}>{tr("Contact")}</SortTh>
+        <SortTh k="desc" sort={sort} onSort={onSort}>{tr("Description")}</SortTh>
+        <SortTh k="category" sort={sort} onSort={onSort}>{tr("Category")}</SortTh>
+        <SortTh k="linked" sort={sort} onSort={onSort}>{tr("Linked")}</SortTh>
+        <SortTh k="in" sort={sort} onSort={onSort} className="tar">{tr("In")}</SortTh>
+        <SortTh k="out" sort={sort} onSort={onSort} className="tar">{tr("Out")}</SortTh>
+        <SortTh k="balance" sort={sort} onSort={onSort} className="tar">{tr("Balance")}</SortTh>
+        <th>{tr("Actions")}</th>
+      </tr></thead>
+      <tbody>{filtered.length===0?<tr><td colSpan={9}><div className="empty"><div className="empty-t">{tr("No transactions yet")}</div></div></td></tr>:shown.slice((pg-1)*ps,pg*ps).map(t=>(
+        <tr key={t.id}>
+          <td style={{color:'var(--g500)',fontSize:12}}>{fmtD(t.date)||'—'}</td>
+          <td style={{fontWeight:500,color:'var(--g800)'}}>{t.contactName||<span style={{color:'var(--g300)'}}>—</span>}</td>
+          <td style={t.isOpening?{fontWeight:600,color:'var(--g700)'}:undefined}>{fxTitle(t)||'—'}{isFx(t)&&<div className="fx-sub">{obFxDetail(t.fx)}</div>}{isXpay(t)&&<div className="fx-sub">{xpayDetail(t)}</div>}</td>
+          <td>{isFx(t)?<span className="fx-badge">{tr("FX")}</span>:t.category?<span style={{background:'var(--purplel)',color:'var(--purple)',padding:'2px 7px',borderRadius:10,fontSize:11,fontWeight:600}}>{t.category}</span>:'—'}</td>
+          <td>{linkLabel(t)?<span style={{display:'inline-flex',alignItems:'center',gap:3,fontSize:10,fontWeight:600,padding:'2px 7px',borderRadius:5,background:'rgba(61,105,22,.09)',color:'#3D6916',border:'1px solid rgba(61,105,22,.18)'}}>{linkLabel(t)}</span>:<span style={{fontSize:11,color:'var(--g300)'}}>—</span>}</td>
+          <td className="tar" style={{color:'var(--green)'}}>{t.type==='in'&&<>{curSym+fmt(+t.amount)}{isFx(t)&&<div className="fx-sub">{fxCounter(t)}</div>}{isXpay(t)&&<div className="fx-sub">{xpayAmt(t)}</div>}</>}</td>
+          <td className="tar" style={{color:'var(--red)'}}>{t.type==='out'&&<>{curSym+fmt(+t.amount)}{isFx(t)&&<div className="fx-sub">{fxCounter(t)}</div>}{isXpay(t)&&<div className="fx-sub">{xpayAmt(t)}</div>}</>}</td>
+          <td className="tar" style={{fontWeight:600}}>{curSym}{fmt(t.balance)}</td>
+          <td>{!t.isOpening&&<div className="aw"><button className="ab" onClick={()=>{const{balance,...raw}=t;onEdit(raw);}}><Ico n="edit"/></button><button className="ab danger" onClick={()=>onDelete(t)}><Ico n="trash"/></button></div>}</td>
+        </tr>
+      ))}</tbody>
+    </table><Pagination total={filtered.length} page={pg} pageSize={ps} onPageChange={setPg} onPageSizeChange={v=>{setPs(v);setPg(1);}}/></div>
+  </div>);
+}
+
+// Transaction kinds: money in / money out are payments with a contact (optionally settling an invoice);
+// expense is a categorised cost with an optional payee. kind drives the form; type (in/out) drives balances.
+const obTxKindOf=t=>t.kind||(t.type==='out'&&t.category&&!t.linkedDoc&&!t.contactId?'expense':(t.type||'in'));
+// Which contact relationships to list first for each kind
+const OB_TX_CONTACT_ORDER={in:['customer','both','owner','supplier','employee','expense'],out:['supplier','both','employee','owner','customer','expense'],expense:['expense']};
+
+function OpsBankTxForm({tx:init,account,cats,incomeCats,contacts,invoices,receivedInvoices,bankTx,onSave,onCancel,onList,dirtyRef}){
+  // Cross-currency payment (e.g. GBP account → supplier paid in USD) is entered as on the statement:
+  // amount the contact paid/received in their currency, FX rate (1 account currency = ? payment currency)
+  // and the bank fee in the account currency. Saved as tx.xpay (see handleSaveBankTx).
+  const defaultFeeCat=((cats||[]).find(c=>/bank\s*(fee|charge)/i.test(c.name||''))||{}).name||'';
+  const start=()=>{
+    const x=init.xpay;
+    return{...init,kind:obTxKindOf(init),allocations:obTxAllocs(init),linkedDoc:null,
+      payCur:x?x.currency:(account.currency||'GBP'),payAmount:x?String(x.amount):'',rate:x?String(x.rate):'',fee:x&&x.fee?String(x.fee):'',
+      feeCategory:(x&&x.feeCategory)||defaultFeeCat,amount:x?String(x.total):init.amount};
+  };
+  const[t,setT]=useState(start);
+  // Payment-currency amount follows the ticked invoices until typed in
+  const[payTouched,setPayTouched]=useState(!!init.xpay);
+  const s=(k,v)=>setT(d=>({...d,[k]:v}));
+  // Amount follows the allocated total until it is typed in (always the case when editing)
+  const[amountTouched,setAmountTouched]=useState(!!init.id||!!init.amount);
+  const _initStr=useRef(JSON.stringify(start()));
+  const _isDirty=()=>JSON.stringify(t)!==_initStr.current;
+  const _handleCancel=()=>{if(_isDirty())askUnsaved().then(ok=>{if(ok)onCancel();});else onCancel();};
+  if(dirtyRef)dirtyRef.current=_isDirty;
+  const isNew=!init.id;
+  const kind=t.kind;
+  const curSym=CURR[account.currency]||'£';
+  const catList=kind==='in'?incomeCats:cats;
+  const docType=kind==='in'?'invoice':kind==='out'?'received':'';
+
+  const setKind=k=>setT(d=>{
+    const next={...d,kind:k,type:k==='in'?'in':'out'};
+    // Categories and documents differ between money in and money out
+    if((d.kind==='in')!==(k==='in'))next.category='';
+    if(k==='expense'||(d.kind==='in')!==(k==='in'))next.allocations=[];
+    if(k==='expense')next.payCur=account.currency||'GBP';
+    if(k==='expense'&&d.contactId&&!(contacts.find(c=>c.id===d.contactId&&c.type==='expense'))){next.contactId='';next.contactName='';}
+    return next;
+  });
+
+  // Contacts grouped by relationship, most relevant groups first for this kind
+  const contactGroups=(OB_TX_CONTACT_ORDER[kind]||[]).map(type=>({type,label:obContactTypeLabel(type),
+    list:contacts.filter(c=>(c.type||'customer')===type).sort((a,b)=>obContactName(a).localeCompare(obContactName(b)))})).filter(g=>g.list.length);
+  const setContact=id=>{
+    const c=contacts.find(x=>x.id===id);
+    setT(d=>({...d,contactId:id,contactName:c?obContactName(c):'',allocations:[]}));
+  };
+
+  // Open documents of the chosen contact in this account's currency (drafts included: paying one issues it).
+  // Older transactions without a contact only list the documents they already settle.
+  const accCur=account.currency||'GBP';
+  const xmode=kind!=='expense'&&!!t.payCur&&t.payCur!==accCur;
+  const docCur=xmode?t.payCur:accCur;
+  // Account amount = payment ÷ rate, plus the fee going out (or minus it coming in)
+  const xcalc=v=>{const a=+v.payAmount,r=+v.rate,f=+(v.fee||0);if(!(a>0&&r>0))return null;return obR2(v.kind==='out'?a/r+f:a/r-f);};
+  const sx=(k,v)=>setT(d=>{const n={...d,[k]:v};if(!amountTouched){const c=xcalc(n);n.amount=c!=null?c.toFixed(2):'';}return n;});
+  const setPayCur=c=>{setPayTouched(false);setT(d=>({...d,payCur:c,allocations:[],payAmount:'',rate:'',fee:'',amount:amountTouched?d.amount:''}));};
+  const allocs=t.allocations||[];
+  const allocOthers=obAllocatedByDoc(bankTx||[],init.id);
+  const openDocs=!docType?[]:(docType==='invoice'?invoices:receivedInvoices).filter(d=>{
+      const mine=allocs.some(x=>x.type===docType&&x.id===d.id);
+      if(mine)return true;
+      if(!t.contactName||d.status==='cancelled'||(d.currency||'GBP')!==docCur)return false;
+      return docType==='invoice'?(d.client&&d.client.name)===t.contactName:d.supplier===t.contactName;
+    }).map(d=>{const total=obDocTotal(d);const mine=allocs.find(x=>x.type===docType&&x.id===d.id);
+      return{d,total,remaining:obR2(total-(allocOthers[obDocKey(docType,d.id)]||0)),mine};})
+    .filter(x=>x.mine||x.remaining>0.005).sort((x,y)=>(x.d.date||'')<(y.d.date||'')?-1:1);
+  const allocTotal=obR2(allocs.reduce((sum,x)=>sum+(+x.amount||0),0));
+  const payTarget=xmode?(+t.payAmount||0):(+t.amount||0);
+  const xc=xmode?xcalc(t):null;
+  const applyAllocs=fn=>setT(d=>{
+    const allocations=fn(d.allocations||[]);
+    const n={...d,allocations};
+    const sum=allocations.length?String(obR2(allocations.reduce((acc,x)=>acc+(+x.amount||0),0))):'';
+    if(xmode){if(!payTouched){n.payAmount=sum;if(!amountTouched){const c=xcalc(n);n.amount=c!=null?c.toFixed(2):'';}}}
+    else if(!amountTouched)n.amount=sum;
+    return n;
+  });
+  const toggleDoc=o=>applyAllocs(list=>{
+    if(list.some(x=>x.type===docType&&x.id===o.d.id))return list.filter(x=>!(x.type===docType&&x.id===o.d.id));
+    // With an amount typed in, fill up to what is left of it; otherwise take the full outstanding
+    const base=xmode?(payTouched?(+t.payAmount||0):null):(amountTouched?(+t.amount||0):null);
+    const left=base==null?o.remaining:obR2(base-list.reduce((sum,x)=>sum+(+x.amount||0),0));
+    return[...list,{type:docType,id:o.d.id,number:o.d.number,amount:String(obR2(Math.min(o.remaining,left>0.005?left:o.remaining)))}];
+  });
+  const setAllocAmt=(o,v)=>applyAllocs(list=>list.map(x=>x.type===docType&&x.id===o.d.id?{...x,amount:v}:x));
+
+  const trySave=()=>{
+    if(!t.date){uiAlert(tr('Enter a valid date.'));return;}
+    if(!(+t.amount>0)){uiAlert(tr('Enter an amount.'));return;}
+    if(isNew&&kind!=='expense'&&!t.contactId){uiAlert(tr("Select who the money {0}.", kind==='in'?tr('came from'):tr('went to')));return;}
+    if(kind==='expense'&&!t.category){uiAlert(tr('Select an expense category.'));return;}
+    if(xmode){
+      if(!(+t.payAmount>0)||!(+t.rate>0)||+(t.fee||0)<0){uiAlert(tr("Enter the amount in {0} and the FX rate (fee cannot be negative).", t.payCur));return;}
+      if(+(t.fee||0)>0&&!t.feeCategory){uiAlert(tr('Select an expense category for the fee.'));return;}
+    }
+    for(const o of openDocs){if(o.mine&&(!(+o.mine.amount>0)||+o.mine.amount>o.remaining+0.005)){uiAlert(tr("Amount for {0} must be between 0 and its outstanding {1}.", o.d.number, obCurFmt(docCur,o.remaining)));return;}}
+    if(allocTotal>payTarget+0.005){uiAlert(tr("The invoices total {0}, more than the payment of {1}.", obCurFmt(docCur,allocTotal), obCurFmt(docCur,payTarget)));return;}
+    if(account.openingBalanceDate&&t.date<account.openingBalanceDate){
+      uiAlert(tr("This transaction is dated before the account's Opening Balance date ({0}). Pick a later date.", account.openingBalanceDate));
+      return;
+    }
+    const allocations=kind==='expense'?[]:allocs.map(x=>({...x,amount:obR2(+x.amount)}));
+    const{payCur,payAmount,rate,fee,feeCategory,...rest}=t;
+    const xpay=xmode?{id:(init.xpay&&init.xpay.id)||uid(),currency:payCur,amount:obR2(+payAmount),rate:+rate,fee:obR2(+fee||0),feeCategory:+fee>0?feeCategory:'',total:obR2(+t.amount)}:null;
+    onSave({...rest,type:kind==='in'?'in':'out',allocations,linkedDoc:null,xpay,description:toSentenceCase(t.description)});
+  };
+
+  const kinds=[['in','Money In','Payment received from a contact'],['out','Money Out','Payment made to a contact'],['expense','Expense','A cost booked to an expense category']];
+  const catSelect=(<select value={t.category||''} onChange={x=>s('category',x.target.value)} className="fi"><option value="">{kind==='expense'?tr('— Select —'):tr('— None —')}</option>{groupCats(catList).map(({main,children})=>children.length===0?<option key={main.id} value={main.name}>{main.name}</option>:<optgroup key={main.id} label={main.name}>{children.map(ch=><option key={ch.id} value={ch.name}>{ch.name}</option>)}</optgroup>)}</select>);
+
+  return(<div className="content"><div className="fw">
+    <FormHeader parent={'bank'} onBack={_handleCancel} onList={onList} trail={account?[{label:account.accountName||tr('Bank Account'),onClick:_handleCancel}]:[]} title={<>{t.id?tr('Edit Transaction'):tr('New Transaction')}</>} meta={<><span style={{fontSize:13,color:'var(--g500)'}}>{account.accountName||tr('Account')} · {curSym}</span></>}>
+      <Btn v="bp bsm" onClick={trySave}>{tr("Save")}</Btn>
+    </FormHeader>
+    <div className="tx-kinds" role="radiogroup" aria-label={tr("Transaction type")}>
+      {kinds.map(([k,label,hint])=>(
+        <button key={k} type="button" role="radio" aria-checked={kind===k} className={`tx-kind tx-${k}${kind===k?' active':''}`} onClick={()=>setKind(k)}>
+          <span className="tx-kind-l">{label}</span><span className="tx-kind-h">{hint}</span>
+        </button>
+      ))}
+    </div>
+    <div className="fc"><div className="fct">{tr("Details")}</div>
+      <div className="fg g3">
+        <Fld label={tr("Date")}><input type="date" value={t.date||''} onChange={x=>s('date',x.target.value)} className="fi"/></Fld>
+        <Fld label={xmode?tr("Amount {0} Account ({1})", kind==='out'?tr('Out of'):tr('Into'), accCur):tr("Amount ({0})", accCur)}><input type="number" value={t.amount||''} onChange={x=>{setAmountTouched(true);s('amount',x.target.value);}} className="fi" placeholder="0.00" min="0" step=".01"/></Fld>
+        <Fld label={tr("Reference")}><input value={t.reference||''} onChange={x=>s('reference',x.target.value)} className="fi" placeholder={tr("Ref No")}/></Fld>
+      </div>
+      <div className="fg g2" style={{marginTop:12}}>
+        <Fld label={kind==='in'?tr('Received From *'):kind==='out'?tr('Paid To *'):tr('Payee (optional)')}>
+          <select value={t.contactId||''} onChange={x=>setContact(x.target.value)} className="fi">
+            <option value="">{kind==='expense'?tr('— None —'):tr('— Select contact —')}</option>
+            {contactGroups.map(g=><optgroup key={g.type} label={g.label}>{g.list.map(c=><option key={c.id} value={c.id}>{obContactName(c)}</option>)}</optgroup>)}
+            {t.contactId&&!contacts.some(c=>c.id===t.contactId)&&<option value={t.contactId}>{tr("{0} (deleted)", t.contactName)}</option>}
+          </select>
+          {contactGroups.length===0&&<span className="fx-hint">{kind==='expense'?tr('Add contacts with the Expense relationship under Contacts.'):tr('No contacts yet. Add them under Contacts.')}</span>}
+        </Fld>
+        <Fld label={kind==='expense'?tr('Expense Category *'):tr("{0} Category (optional)", kind==='in'?tr('Income'):tr('Expense'))}>{catSelect}</Fld>
+      </div>
+      {kind!=='expense'&&<div className={xmode?'tx-xpay':''} style={{marginTop:12}}>
+        <div className="fg g4">
+          <Fld label={tr("Payment Currency")}><select value={t.payCur||accCur} onChange={x=>setPayCur(x.target.value)} className="fi">{Object.keys(CURR).map(k=><option key={k} value={k}>{k}{k===accCur?tr(' (account)'):''}</option>)}</select></Fld>
+          {xmode&&<>
+            <Fld label={`${kind==='out'?'Received by Payee':'Paid by Contact'} (${t.payCur})`}><input type="number" value={t.payAmount} onChange={x=>{setPayTouched(true);sx('payAmount',x.target.value);}} className="fi" placeholder="0.00" min="0" step=".01"/></Fld>
+            <Fld label={tr("FX Rate (1 {0} = ? {1})", accCur, t.payCur)}><input type="number" value={t.rate} onChange={x=>sx('rate',x.target.value)} className="fi" placeholder="0.000000" min="0" step="any"/></Fld>
+            <Fld label={tr("Fee ({0})", accCur)}><input type="number" value={t.fee} onChange={x=>sx('fee',x.target.value)} className="fi" placeholder="0.00" min="0" step=".01"/></Fld>
+          </>}
+        </div>
+        {xmode&&xc!=null&&<div className="fx-calc">{obCurFmt(t.payCur,+t.payAmount)} ÷ {obFxRateStr(t.rate)}{+t.fee?tr(" {0} {1} fee", kind==='out'?'+':'−', obCurFmt(accCur,+t.fee)):''} = <strong>{obCurFmt(accCur,xc)}</strong> {kind==='out'?tr('out of the account'):tr('into the account')}
+          {Math.abs(xc-(+t.amount||0))>0.005&&<span className="fx-warn"> {tr("· the amount above differs — check it against the statement")}</span>}
+        </div>}
+        {xmode&&+t.fee>0&&<div className="fg g2" style={{marginTop:12}}>
+          <Fld label={tr("Fee Expense Category")}><select value={t.feeCategory||''} onChange={x=>s('feeCategory',x.target.value)} className="fi"><option value="">{tr("— Select —")}</option>{groupCats(cats||[]).map(({main,children})=>children.length===0?<option key={main.id} value={main.name}>{main.name}</option>:<optgroup key={main.id} label={main.name}>{children.map(ch=><option key={ch.id} value={ch.name}>{ch.name}</option>)}</optgroup>)}</select>
+            <span className="fx-hint">{tr("The fee is booked as a separate expense row.")}</span></Fld>
+        </div>}
+      </div>}
+      {docType&&(t.contactId||allocs.length>0)&&<div className="tx-alloc">
+        <div className="tx-alloc-t">{kind==='in'?tr('Invoices settled by this payment'):tr('Received invoices settled by this payment')} <span>{tr("(optional · {0})", docCur)}</span></div>
+        {openDocs.length===0?<div className="fx-hint">{tr("No open {0} in {1} for this contact.", kind==='in'?tr('invoices'):tr('received invoices'), docCur)}</div>:(
+        <table className="tx-alloc-tbl">
+          <thead><tr><th/><th>{tr("Document")}</th><th>{tr("Date")}</th><th className="tar">{tr("Total")}</th><th className="tar">{tr("Outstanding")}</th><th className="tar">{tr("This payment")}</th></tr></thead>
+          <tbody>{openDocs.map(o=>(
+            <tr key={o.d.id} className={o.mine?'on':''}>
+              <td><input type="checkbox" checked={!!o.mine} onChange={()=>toggleDoc(o)} aria-label={tr('Settle ')+o.d.number}/></td>
+              <td style={{fontWeight:600}}>{o.d.number||'—'}{o.d.status==='draft'&&<span className="tx-draft">{tr("Draft")}</span>}</td>
+              <td style={{color:'var(--g500)'}}>{fmtD(o.d.date)||'—'}</td>
+              <td className="tar">{obCurFmt(docCur,o.total)}</td>
+              <td className="tar">{obCurFmt(docCur,o.remaining)}</td>
+              <td className="tar">{o.mine?<input type="number" value={o.mine.amount} onChange={x=>setAllocAmt(o,x.target.value)} className="fi tx-alloc-in" min="0" step=".01"/>:<span style={{color:'var(--g300)'}}>—</span>}</td>
+            </tr>))}</tbody>
+        </table>)}
+        {allocs.length>0&&<div className={`tx-alloc-sum${allocTotal>payTarget+0.005?' over':''}`}>
+          {tr("Allocated")} <strong>{obCurFmt(docCur,allocTotal)}</strong> {tr("of")} {obCurFmt(docCur,payTarget)}
+          {allocTotal>payTarget+0.005?tr(' — more than the payment'):payTarget-allocTotal>0.005?tr(" · {0} on account", obCurFmt(docCur,obR2(payTarget-allocTotal))):''}
+        </div>}
+      </div>}
+      <div className="fg g1" style={{marginTop:12}}>
+        <Fld label={tr("Description")}><input value={t.description||''} onChange={x=>s('description',x.target.value)} className="fi" placeholder={tr("What was this for?")}/></Fld>
+      </div>
+    </div>
+    <div className="fact"><Btn v="bgh bsm" onClick={_handleCancel}>{tr("Cancel")}</Btn><Btn v="bp bsm" onClick={trySave}>{tr("Save")}</Btn></div>
+  </div></div>);
+}
+
+// Currency exchange between two bank accounts, entered from the bank statement:
+// amount out (source currency), FX rate, fee (target currency) and amount in (target currency).
+function OpsFxForm({fx:init,banks,cats,accountBalance,onSave,onCancel,onList,dirtyRef}){
+  // The fee is booked as an expense; preselect a "Bank Fee"/"Bank Charges" category when there is one
+  const defaultFeeCat=((cats||[]).find(c=>/bank\s*(fee|charge)/i.test(c.name||''))||{}).name||'';
+  const[f,setF]=useState(()=>({...init,feeCategory:init.feeCategory||defaultFeeCat}));
+  // Amount In follows out × rate − fee until it is typed in by hand (always the case when editing)
+  const[receivedTouched,setReceivedTouched]=useState(!!init.id);
+  const _initStr=useRef(JSON.stringify(f));
+  const _isDirty=()=>JSON.stringify(f)!==_initStr.current;
+  const _handleCancel=()=>{if(_isDirty())askUnsaved().then(ok=>{if(ok)onCancel();});else onCancel();};
+  if(dirtyRef)dirtyRef.current=_isDirty;
+
+  const calc=v=>{const sold=+v.sold,rate=+v.rate,fee=+(v.fee||0);return sold>0&&rate>0?Math.round((sold*rate-fee)*100)/100:null;};
+  const s=(k,v)=>setF(d=>{
+    const n={...d,[k]:v};
+    if(!receivedTouched&&['sold','rate','fee'].includes(k)){const c=calc(n);n.received=c==null?'':c.toFixed(2);}
+    return n;
+  });
+  const from=banks.find(b=>b.id===f.fromAccountId);
+  const to=banks.find(b=>b.id===f.toAccountId);
+  const fromCur=(from&&from.currency)||'GBP',toCur=(to&&to.currency)||'GBP';
+  const fromSym=CURR[fromCur]||'',toSym=CURR[toCur]||'';
+  const calculated=calc(f);
+  const mismatch=calculated!=null&&f.received!==''&&Math.abs(calculated-+f.received)>0.005;
+  // When editing, this exchange's own outflow is already in the balance
+  const available=from?accountBalance(from)+(init.id&&init.fromAccountId===from.id?+init.sold:0):0;
+  const accOpt=b=><option key={b.id} value={b.id}>{b.accountName||tr('Unnamed')} ({b.currency||tr('GBP')})</option>;
+
+  const trySave=()=>{
+    if(!f.date){uiAlert(tr('Enter a valid date.'));return;}
+    if(!from||!to){uiAlert(tr('Select both accounts.'));return;}
+    if(from.id===to.id){uiAlert(tr('Choose two different accounts.'));return;}
+    if(!(+f.sold>0)||!(+f.rate>0)||!(+f.received>0)||+(f.fee||0)<0){uiAlert(tr('Enter the amount out, FX rate and amount in (fee cannot be negative).'));return;}
+    if(+(f.fee||0)>0&&!f.feeCategory){uiAlert(tr('Select an expense category for the fee.'));return;}
+    const early=[from,to].find(b=>b.openingBalanceDate&&f.date<b.openingBalanceDate);
+    if(early){uiAlert(tr("This exchange is dated before the Opening Balance date of {0} ({1}). Pick a later date.", early.accountName, fmtD(early.openingBalanceDate)));return;}
+    onSave(f);
+  };
+
+  return(<div className="content"><div className="fw">
+    <FormHeader parent={'bank'} onBack={_handleCancel} onList={onList} title={<>{init.id?tr('Edit Currency Exchange'):tr('Currency Exchange')}</>}>
+      <Btn v="bp bsm" onClick={trySave}>{tr("Save")}</Btn>
+    </FormHeader>
+    <div className="fc"><div className="fct">{tr("Accounts")}</div>
+      <div className="fx-accounts">
+        <Fld label={tr("From Account (money out)")}>
+          <select value={f.fromAccountId||''} onChange={x=>s('fromAccountId',x.target.value)} className="fi"><option value="">{tr("— Select —")}</option>{banks.map(accOpt)}</select>
+          {from&&<span className={`fx-hint${+f.sold>available?' fx-warn':''}`}>{tr("Balance: {0}{1}{2}", fromSym, fmt(available), +f.sold>available?tr(' — lower than the amount out'):'')}</span>}
+        </Fld>
+        <button type="button" className="fx-swap" title={tr("Swap accounts")} aria-label={tr("Swap accounts")} onClick={()=>setF(d=>({...d,fromAccountId:d.toAccountId,toAccountId:d.fromAccountId}))}><Ico n="convert" size={15}/></button>
+        <Fld label={tr("To Account (money in)")}>
+          <select value={f.toAccountId||''} onChange={x=>s('toAccountId',x.target.value)} className="fi"><option value="">{tr("— Select —")}</option>{banks.map(accOpt)}</select>
+        </Fld>
+      </div>
+      <div className="fg g2" style={{marginTop:12}}>
+        <Fld label={tr("Date")}><input type="date" value={f.date||''} onChange={x=>s('date',x.target.value)} className="fi"/></Fld>
+        <Fld label={tr("Reference")}><input value={f.reference||''} onChange={x=>s('reference',x.target.value)} className="fi" placeholder={tr("Statement reference")}/></Fld>
+      </div>
+    </div>
+    <div className="fc"><div className="fct">{tr("Amounts (as on the bank statement)")}</div>
+      <div className="fg g4">
+        <Fld label={tr("Amount Out ({0})", fromCur)}><input type="number" value={f.sold} onChange={x=>s('sold',x.target.value)} className="fi" placeholder="0.00" min="0" step=".01"/></Fld>
+        <Fld label={tr("FX Rate (1 {0} = ? {1})", fromCur, toCur)}><input type="number" value={f.rate} onChange={x=>s('rate',x.target.value)} className="fi" placeholder="0.000000" min="0" step="any"/></Fld>
+        <Fld label={tr("Fee ({0})", toCur)}><input type="number" value={f.fee} onChange={x=>s('fee',x.target.value)} className="fi" placeholder="0.00" min="0" step=".01"/></Fld>
+        <Fld label={tr("Amount In ({0})", toCur)}><input type="number" value={f.received} onChange={x=>{setReceivedTouched(true);s('received',x.target.value);}} className="fi" placeholder="0.00" min="0" step=".01"/></Fld>
+      </div>
+      {calculated!=null&&<div className="fx-calc">{fromSym}{fmt(+f.sold)} × {obFxRateStr(f.rate)}{+f.fee?tr(" − {0}{1} fee", toSym, fmt(+f.fee)):''} = <strong>{toSym}{fmt(calculated)}</strong>
+        {mismatch&&<span className="fx-warn"> {tr("· Amount In differs from this — check it against the statement")}</span>}
+      </div>}
+      <div className="fg g2" style={{marginTop:12}}>
+        {+f.fee>0&&<Fld label={tr("Fee Expense Category")}>
+          <select value={f.feeCategory||''} onChange={x=>s('feeCategory',x.target.value)} className="fi"><option value="">{tr("— Select —")}</option>{groupCats(cats||[]).map(({main,children})=>children.length===0?<option key={main.id} value={main.name}>{main.name}</option>:<optgroup key={main.id} label={main.name}>{children.map(ch=><option key={ch.id} value={ch.name}>{ch.name}</option>)}</optgroup>)}</select>
+          <span className="fx-hint">{tr("The fee is booked as a separate expense: {0}{1} in, {2}{3} fee out.", toSym, fmt(+f.received+ +f.fee), toSym, fmt(+f.fee))}</span>
+        </Fld>}
+        <Fld label={tr("Description (optional)")}><input value={f.description||''} onChange={x=>s('description',x.target.value)} className="fi" placeholder={tr("e.g. Supplier payment funding")}/></Fld>
+      </div>
+    </div>
+    <div className="fact"><Btn v="bgh bsm" onClick={_handleCancel}>{tr("Cancel")}</Btn><Btn v="bp bsm" onClick={trySave}>{tr("Save")}</Btn></div>
   </div></div>);
 }

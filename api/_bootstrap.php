@@ -16,6 +16,7 @@ const RECORD_KEYS = [
     'ops_srcq', 'ops_srci', // source quotes / invoices the group company collects from its own suppliers
     'ops_ce', // approximate costs: price research and cost / margin build-up before a sales quotation
     'ops_pexp', // project expenses the group company pays outside its suppliers' quotes (freight sent collect…)
+    'ops_banktx', 'ops_incomecat', // Sales & Procurement bank transactions and income categories (same shapes as off_)
 ];
 const SETTING_KEYS = ['off_co', 'off_cnt', 'ops_co', 'ops_cnt', 'ops_pp', 'ops_poolhide']; // ops_poolhide: Product Pool rows removed by hand
 const RAW_KEYS = ['gm_logo', 'gm_signature'];
