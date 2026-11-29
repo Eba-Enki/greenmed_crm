@@ -4664,7 +4664,7 @@ function makeOpsBankActions({banks,setBanks,bankTx,sBankTx,extraAllocs=[],docs,s
       const accC=(banks.find(b=>b.id===saved.accountId)||{}).currency||'GBP';
       saved.amount=obR2(saved.type==='out'?x.total-x.fee:x.total+x.fee);saved.xpayLeg='pay';
       if(x.fee)legs.push({id:(prevFee&&prevFee.id)||uid(),accountId:saved.accountId,date:saved.date,kind:'expense',type:'out',amount:x.fee,category:x.feeCategory,
-        description:`Payment fee · ${saved.type==='out'?accC+' → '+x.currency:x.currency+' → '+accC}${saved.contactName?' · '+saved.contactName:''}`,reference:saved.reference||'',contactId:'',contactName:'',linkedDoc:null,allocations:[],xpay:x,xpayLeg:'fee'});
+        description:x.feeKind==='fx'?`Exchange difference${saved.contactName?' · '+saved.contactName:''}`:x.currency===accC?`Transfer fee${saved.contactName?' · '+saved.contactName:''}`:`Payment fee · ${saved.type==='out'?accC+' → '+x.currency:x.currency+' → '+accC}${saved.contactName?' · '+saved.contactName:''}`,reference:saved.reference||'',contactId:'',contactName:'',linkedDoc:null,allocations:[],xpay:x,xpayLeg:'fee'});
     }else delete saved.xpay;
     const drop=new Set([saved.id,prevFee&&prevFee.id].filter(Boolean));
     const next=[...bankTx.filter(t=>!drop.has(t.id)),...legs];
@@ -4836,7 +4836,8 @@ function OpsBankLedger({account,banks,transactions,onBack,onNew,onExchange,onEdi
   const fxOther=t=>(banks||[]).find(b=>b.id===(t.type==='out'?t.fx.toAccountId:t.fx.fromAccountId));
   // Cross-currency payment row: rate/fee line and the amount in the contact's currency, as on the statement
   const isXpay=t=>t.xpay&&t.xpayLeg==='pay';
-  const xpayDetail=t=>`FX Rate ${account.currency||'GBP'} 1 = ${t.xpay.currency} ${obFxRateStr(t.xpay.rate)}${t.xpay.fee?`, Fee: ${curSym}${fmt(t.xpay.fee)}`:''}`;
+  const isXcur=t=>isXpay(t)&&t.xpay.currency!==(account.currency||'GBP'); // paid in another currency
+  const xpayDetail=t=>!isXcur(t)?tr(t.xpay.feeKind==='fx'?'Exchange difference: {0}':'Transfer fee: {0}',curSym+fmt(t.xpay.fee)):`FX Rate ${account.currency||'GBP'} 1 = ${t.xpay.currency} ${obFxRateStr(t.xpay.rate)}${t.xpay.fee?`, Fee: ${curSym}${fmt(t.xpay.fee)}`:''}`;
   const xpayAmt=t=>`${CURR[t.xpay.currency]||''}${fmt(t.xpay.amount)}`;
 
   const filtered=withBalance.filter(t=>{
@@ -4850,6 +4851,8 @@ function OpsBankLedger({account,banks,transactions,onBack,onNew,onExchange,onEdi
   const curSym=CURR[account.currency]||'£';
 
   const linkLabel=t=>{
+    if(t.xpayLeg==='fee'&&t.xpay.feeKind==='fx')return tr('Exchange difference');
+    if(t.xpayLeg==='fee'&&t.xpay.currency===(account.currency||'GBP'))return tr('Transfer fee');
     if(t.fxLeg==='fee'||t.xpayLeg==='fee')return 'FX fee';
     if(t.fx){const o=fxOther(t);return `${t.type==='out'?'To':'From'} ${(o&&o.accountName)||t.fx[t.type==='out'?'toCurrency':'fromCurrency']}`;}
     const al=obTxAllocs(t);
@@ -4889,8 +4892,8 @@ function OpsBankLedger({account,banks,transactions,onBack,onNew,onExchange,onEdi
           <td style={t.isOpening?{fontWeight:600,color:'var(--g700)'}:undefined}>{fxTitle(t)||'—'}{isFx(t)&&<div className="fx-sub">{obFxDetail(t.fx)}</div>}{isXpay(t)&&<div className="fx-sub">{xpayDetail(t)}</div>}</td>
           <td>{isFx(t)?<span className="fx-badge">{tr("FX")}</span>:t.category?<span style={{background:'var(--purplel)',color:'var(--purple)',padding:'2px 7px',borderRadius:10,fontSize:11,fontWeight:600}}>{t.category}</span>:'—'}</td>
           <td>{linkLabel(t)?<span style={{display:'inline-flex',alignItems:'center',gap:3,fontSize:10,fontWeight:600,padding:'2px 7px',borderRadius:5,background:'rgba(61,105,22,.09)',color:'#3D6916',border:'1px solid rgba(61,105,22,.18)'}}>{linkLabel(t)}</span>:<span style={{fontSize:11,color:'var(--g300)'}}>—</span>}</td>
-          <td className="tar" style={{color:'var(--green)'}}>{t.type==='in'&&<>{curSym+fmt(+t.amount)}{isFx(t)&&<div className="fx-sub">{fxCounter(t)}</div>}{isXpay(t)&&<div className="fx-sub">{xpayAmt(t)}</div>}</>}</td>
-          <td className="tar" style={{color:'var(--red)'}}>{t.type==='out'&&<>{curSym+fmt(+t.amount)}{isFx(t)&&<div className="fx-sub">{fxCounter(t)}</div>}{isXpay(t)&&<div className="fx-sub">{xpayAmt(t)}</div>}</>}</td>
+          <td className="tar" style={{color:'var(--green)'}}>{t.type==='in'&&<>{curSym+fmt(+t.amount)}{isFx(t)&&<div className="fx-sub">{fxCounter(t)}</div>}{isXcur(t)&&<div className="fx-sub">{xpayAmt(t)}</div>}</>}</td>
+          <td className="tar" style={{color:'var(--red)'}}>{t.type==='out'&&<>{curSym+fmt(+t.amount)}{isFx(t)&&<div className="fx-sub">{fxCounter(t)}</div>}{isXcur(t)&&<div className="fx-sub">{xpayAmt(t)}</div>}</>}</td>
           <td className="tar" style={{fontWeight:600}}>{curSym}{fmt(t.balance)}</td>
           <td>{!t.isOpening&&<div className="aw"><button className="ab" onClick={()=>{const{balance,...raw}=t;onEdit(raw);}}><Ico n="edit"/></button><button className="ab danger" onClick={()=>onDelete(t)}><Ico n="trash"/></button></div>}</td>
         </tr>
@@ -4912,9 +4915,11 @@ function OpsBankTxForm({tx:init,account,cats,incomeCats,contacts,invoices,receiv
   const defaultFeeCat=((cats||[]).find(c=>/bank\s*(fee|charge)/i.test(c.name||''))||{}).name||'';
   const start=()=>{
     const x=init.xpay;
+    // Same-currency payment with a transfer fee (xpay in the account currency): the amount is the payment itself
+    const same=!!x&&x.currency===(account.currency||'GBP');
     return{...init,kind:obTxKindOf(init),allocations:obTxAllocs(init),linkedDoc:null,
-      payCur:x?x.currency:(account.currency||'GBP'),payAmount:x?String(x.amount):'',rate:x?String(x.rate):'',fee:x&&x.fee?String(x.fee):'',
-      feeCategory:(x&&x.feeCategory)||defaultFeeCat,amount:x?String(x.total):init.amount};
+      payCur:x?x.currency:(account.currency||'GBP'),payAmount:x&&!same?String(x.amount):'',rate:x&&!same?String(x.rate):'',fee:x&&x.fee?String(x.fee):'',
+      feeCategory:(x&&x.feeCategory)||defaultFeeCat,feeKind:(x&&x.feeKind)||'fee',amount:x?String(same?x.amount:x.total):init.amount};
   };
   const[t,setT]=useState(start);
   // Payment-currency amount follows the ticked invoices until typed in
@@ -4958,6 +4963,9 @@ function OpsBankTxForm({tx:init,account,cats,incomeCats,contacts,invoices,receiv
   // Account amount = payment ÷ rate, plus the fee going out (or minus it coming in)
   const xcalc=v=>{const a=+v.payAmount,r=+v.rate,f=+(v.fee||0);if(!(a>0&&r>0))return null;return obR2(v.kind==='out'?a/r+f:a/r-f);};
   const sx=(k,v)=>setT(d=>{const n={...d,[k]:v};if(!amountTouched){const c=xcalc(n);n.amount=c!=null?c.toFixed(2):'';}return n;});
+  // The bank's extra amount is a transfer fee or an exchange (rounding) difference; both are booked as their own expense row
+  const fxDiffCat=((cats||[]).find(c=>/kur\s*fark|exchange|\bfx\b/i.test(c.name||''))||{}).name||'';
+  const setFeeKind=k=>setT(d=>({...d,feeKind:k,feeCategory:k==='fx'?(fxDiffCat||d.feeCategory):(defaultFeeCat||d.feeCategory)}));
   const setPayCur=c=>{setPayTouched(false);setT(d=>({...d,payCur:c,allocations:[],payAmount:'',rate:'',fee:'',amount:amountTouched?d.amount:''}));};
   const allocs=t.allocations||[];
   const allocOthers=obAllocatedByDoc(bankTx||[],init.id);
@@ -5000,6 +5008,11 @@ function OpsBankTxForm({tx:init,account,cats,incomeCats,contacts,invoices,receiv
       if(!(+t.payAmount>0)||!(+t.rate>0)||+(t.fee||0)<0){uiAlert(tr("Enter the amount in {0} and the FX rate (fee cannot be negative).", t.payCur));return;}
       if(+(t.fee||0)>0&&!t.feeCategory){uiAlert(tr('Select an expense category for the fee.'));return;}
     }
+    if(!xmode&&kind!=='expense'){
+      if(+(t.fee||0)<0){uiAlert(tr('The fee cannot be negative.'));return;}
+      if(+(t.fee||0)>0&&!t.feeCategory){uiAlert(tr('Select an expense category for the fee.'));return;}
+      if(kind==='in'&&+(t.fee||0)>=+t.amount){uiAlert(tr('The fee must be less than the amount received.'));return;}
+    }
     for(const o of openDocs){if(o.mine&&(!(+o.mine.amount>0)||+o.mine.amount>o.remaining+0.005)){uiAlert(tr("Amount for {0} must be between 0 and its outstanding {1}.", o.d.number, obCurFmt(docCur,o.remaining)));return;}}
     if(allocTotal>payTarget+0.005){uiAlert(tr("The invoices total {0}, more than the payment of {1}.", obCurFmt(docCur,allocTotal), obCurFmt(docCur,payTarget)));return;}
     if(account.openingBalanceDate&&t.date<account.openingBalanceDate){
@@ -5007,8 +5020,10 @@ function OpsBankTxForm({tx:init,account,cats,incomeCats,contacts,invoices,receiv
       return;
     }
     const allocations=kind==='expense'?[]:allocs.map(x=>({...x,amount:obR2(+x.amount)}));
-    const{payCur,payAmount,rate,fee,feeCategory,...rest}=t;
-    const xpay=xmode?{id:(init.xpay&&init.xpay.id)||uid(),currency:payCur,amount:obR2(+payAmount),rate:+rate,fee:obR2(+fee||0),feeCategory:+fee>0?feeCategory:'',total:obR2(+t.amount)}:null;
+    const{payCur,payAmount,rate,fee,feeCategory,feeKind,...rest}=t;
+    // Same currency with a transfer fee: kept as an xpay at rate 1, so the fee gets its own expense row like a cross-currency one
+    const sameFee=!xmode&&kind!=='expense'&&+fee>0;
+    const xpay=xmode?{id:(init.xpay&&init.xpay.id)||uid(),currency:payCur,amount:obR2(+payAmount),rate:+rate,fee:obR2(+fee||0),feeCategory:+fee>0?feeCategory:'',feeKind:+fee>0?(feeKind||'fee'):'',total:obR2(+t.amount)}:sameFee?{id:(init.xpay&&init.xpay.id)||uid(),currency:accCur,amount:obR2(+t.amount),feeKind:feeKind||'fee',rate:1,fee:obR2(+fee),feeCategory,total:obR2(kind==='out'?+t.amount+(+fee):+t.amount-(+fee))}:null;
     onSave({...rest,type:kind==='in'?'in':'out',allocations,linkedDoc:null,xpay,description:toSentenceCase(t.description)});
   };
 
@@ -5051,11 +5066,14 @@ function OpsBankTxForm({tx:init,account,cats,incomeCats,contacts,invoices,receiv
             <Fld label={tr("FX Rate (1 {0} = ? {1})", accCur, t.payCur)}><input type="number" value={t.rate} onChange={x=>sx('rate',x.target.value)} className="fi" placeholder="0.000000" min="0" step="any"/></Fld>
             <Fld label={tr("Fee ({0})", accCur)}><input type="number" value={t.fee} onChange={x=>sx('fee',x.target.value)} className="fi" placeholder="0.00" min="0" step=".01"/></Fld>
           </>}
+          {!xmode&&<Fld label={t.feeKind==='fx'?tr("Exchange Difference ({0})", accCur):tr("Transfer Fee ({0})", accCur)}><input type="number" value={t.fee||''} onChange={x=>s('fee',x.target.value)} className="fi" placeholder="0.00" min="0" step=".01"/></Fld>}
         </div>
         {xmode&&xc!=null&&<div className="fx-calc">{obCurFmt(t.payCur,+t.payAmount)} ÷ {obFxRateStr(t.rate)}{+t.fee?tr(" {0} {1} fee", kind==='out'?'+':'−', obCurFmt(accCur,+t.fee)):''} = <strong>{obCurFmt(accCur,xc)}</strong> {kind==='out'?tr('out of the account'):tr('into the account')}
           {Math.abs(xc-(+t.amount||0))>0.005&&<span className="fx-warn"> {tr("· the amount above differs — check it against the statement")}</span>}
         </div>}
-        {xmode&&+t.fee>0&&<div className="fg g2" style={{marginTop:12}}>
+        {!xmode&&+t.fee>0&&+t.amount>0&&<div className="fx-calc">{obCurFmt(accCur,+t.amount)} {kind==='out'?'+':'−'} {obCurFmt(accCur,+t.fee)} {t.feeKind==='fx'?tr("exchange difference"):tr("transfer fee")} = <strong>{obCurFmt(accCur,obR2(kind==='out'?+t.amount+(+t.fee):+t.amount-(+t.fee)))}</strong> {kind==='out'?tr('out of the account'):tr('into the account')}</div>}
+        {+t.fee>0&&<div className="fg g2" style={{marginTop:12}}>
+          <Fld label={tr("Difference Type")}><select value={t.feeKind||'fee'} onChange={x=>setFeeKind(x.target.value)} className="fi"><option value="fee">{tr("Transfer Fee")}</option><option value="fx">{tr("Exchange Difference")}</option></select></Fld>
           <Fld label={tr("Fee Expense Category")}><select value={t.feeCategory||''} onChange={x=>s('feeCategory',x.target.value)} className="fi"><option value="">{tr("— Select —")}</option>{groupCats(cats||[]).map(({main,children})=>children.length===0?<option key={main.id} value={main.name}>{main.name}</option>:<optgroup key={main.id} label={main.name}>{children.map(ch=><option key={ch.id} value={ch.name}>{ch.name}</option>)}</optgroup>)}</select>
             <span className="fx-hint">{tr("The fee is booked as a separate expense row.")}</span></Fld>
         </div>}
@@ -5196,7 +5214,7 @@ const obContactLedger=(c,{sales:allSales,bills:allBills,bankTx,virmans=[],banks}
     if(!amt)return;
     const al=obTxAllocs(t);
     entries.push({id:'t'+t.id,date:t.date||'',kind:t.type==='in'?'in':'out',ref:al.map(a=>a.number).filter(Boolean).join(', ')||t.reference||'',
-      desc:(t.description||(t.type==='in'?'Payment received':'Payment made'))+(t.xpay?` · ${obCurFmt(accCur(t.accountId),t.xpay.total)} via ${accCur(t.accountId)} account`:''),
+      desc:(t.description||(t.type==='in'?'Payment received':'Payment made'))+(t.xpay&&t.xpay.currency!==accCur(t.accountId)?` · ${obCurFmt(accCur(t.accountId),t.xpay.total)} via ${accCur(t.accountId)} account`:''),
       cur:t.xpay?t.xpay.currency:accCur(t.accountId),amount:t.type==='in'?-amt:amt,tx:t});
   });
   // A contact transfer moves an amount from one contact's account to another's: debit on one side, credit on the other

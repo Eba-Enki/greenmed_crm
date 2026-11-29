@@ -39,7 +39,12 @@ let compiled = 0;
 // 1. Compile every text/babel script and turn its tag into a plain script
 html = html.replace(/<script type="text\/babel" src="([^"?]+)(?:\?v=[^"]*)?"><\/script>/g, (tag, src) => {
   const file = path.join(root, src);
-  const out = Babel.transform(fs.readFileSync(file, 'utf8'), { ...OPTIONS, filename: src }).code;
+  let out = Babel.transform(fs.readFileSync(file, 'utf8'), { ...OPTIONS, filename: src }).code;
+  // Babel hoists the key lists of object rest patterns (const{a,...rest}=x) to the top of each file as
+  // var _excluded, _excluded2, … These classic scripts share one global scope, so a later file overwrote
+  // the lists of an earlier one (Official's {balance,...raw} dropped xpayLeg instead). Each file gets its own names.
+  const fileTag = path.basename(src, '.js').replace(/\W/g, '_');
+  out = out.replace(/\b_excluded(\d*)\b/g, (m, n) => `_excluded_${fileTag}${n}`);
   fs.writeFileSync(file, out);
   compiled++;
   console.log(`compiled ${src} (${Math.round(out.length / 1024)} KB)`);
