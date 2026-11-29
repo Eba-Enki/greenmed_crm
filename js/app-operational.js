@@ -33,6 +33,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
   const[incomeCats,setIncomeCats]=useState([]);
   const[selectedBankId,setSelectedBankId]=useState(null);
   const[selectedContactId,setSelectedContactId]=useState(null); // contact whose statement is open
+  const[virmans,setVirmans]=useState([]); // contact transfers (see OpsVirmanForm)
   const[editingBank,setEditingBank]=useState(null);
   const[cnt,setCnt]=useState({sq:0,si:0,po:0,prj:0});
   const[confirmDlg,setConfirmDlg]=useState(null);
@@ -162,6 +163,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
     }
     const docs=reNum('docs',load('docs'));if(docs)setDocuments(docs);
     const btx=load('banktx');if(btx)setBankTx(btx);
+    const vir=load('virman');if(vir)setVirmans(vir);
     const icat=load('incomecat');setIncomeCats(icat||INCOME_CATS_DEF.map(nm=>({id:uid(),name:nm})));
     if(cn)setCnt(cn);
     // Once: starter categories for charges on supplier documents. The flag sits in the counters (merged, never lost),
@@ -202,15 +204,33 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
   const sCust=d=>save('cust',setCustomers,d);
   const sDocs=d=>save('docs',setDocuments,d);
   const sBankTx=d=>save('banktx',setBankTx,d);
+  const sVirmans=d=>save('virman',setVirmans,d);
   // Banks save at once, as in Settings; the rest of the company settings is left as stored
   const setBanks=banks=>{LS.set(ns+'co',{...(LS.get(ns+'co')||{}),banks});setCo(x=>({...x,banks}));};
-  const bank=makeOpsBankActions({banks:co.banks||[],setBanks,bankTx,sBankTx,showToast,go,prev,setCur,txView:'bank_tx_form',fxView:'bank_fx_form',
+  const bank=makeOpsBankActions({banks:co.banks||[],setBanks,bankTx,sBankTx,extraAllocs:virmans,showToast,go,prev,setCur,txView:'bank_tx_form',fxView:'bank_fx_form',
     docs:{invoice:{list:salesInvoices,set:sSI,unpaid:'sent'},received:{list:receivedInvoices,set:sRI,unpaid:'unpaid'}}});
   // The bank screens read a document's customer as client.name and its supplier as supplier
   const bankInvoices=salesInvoices.map(d=>({...d,client:{...(d.client||{}),name:(d.client&&(d.client.company||d.client.contact))||''}}));
   const bankReceived=receivedInvoices.map(d=>({...d,supplier:d.supplierCompany||''}));
   // What a contact's balance and statement are built from
-  const ledgerData={sales:salesInvoices,bills:receivedInvoices,bankTx,banks:co.banks||[]};
+  const ledgerData={sales:salesInvoices,bills:receivedInvoices,bankTx,virmans,banks:co.banks||[]};
+  // Contact transfers: saving or deleting one updates the paid status of the invoices it settles
+  const mkVirman=()=>({id:null,date:td(),amount:'',currency:'GBP',debitId:'',creditId:'',reference:'',description:'',allocations:[]});
+  const handleSaveVirman=v=>{
+    const old=virmans.find(x=>x.id===v.id);
+    const next=old?virmans.map(x=>x.id===v.id?v:x):[...virmans,v];
+    sVirmans(next);
+    bank.syncDocStatuses(bankTx,[...((old&&old.allocations)||[]),...(v.allocations||[])],next);
+    showToast(tr('Saved ✓'));go(prev);
+  };
+  const handleDeleteVirman=async v=>{
+    if(!(await askGlobalConfirm(tr('Delete this contact transfer?'),{confirmLabel:tr('Delete')})))return false;
+    const next=virmans.filter(x=>x.id!==v.id);
+    sVirmans(next);
+    bank.syncDocStatuses(bankTx,v.allocations||[],next);
+    showToast(tr('Deleted'));
+    return true;
+  };
 
   // ── DOCUMENT NUMBERS ──
   // PREFIX + 4 digits (SQ0001), using the prefix and start number from Settings → Numbering.
@@ -3865,15 +3885,16 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
     const typeLabel=obTypeLabel;
     const f=sortRows(customers.filter(c=>[c.contact,c.company,c.email].some(x=>(x||'').toLowerCase().includes(q.toLowerCase()))),sort,
       {company:c=>c.company||c.contact,contact:c=>c.contact,email:c=>c.email,phone:c=>c.phone,type:typeLabel});
-    // Receivable / payable per currency, from sales and received invoices and bank transactions (see obContactLedger)
-    // Partners, employees and expense payees carry no balance: what was received from / paid to them instead
+    // Debit, credit and balance per currency, the same for every contact (see obContactLedger)
     const pos=c=>{
       const{byCur}=obContactLedger(c,ledgerData);
-      if(obIsTrading(c)){const{R,P}=obContactPositions(c,byCur);return{a:obCurList(R),b:obCurList(P)};}
-      const sum=k=>obCurList(Object.fromEntries(Object.entries(byCur).map(([cur,x])=>[cur,x[k]])));
-      return{a:sum('received'),b:sum('paid'),plain:true};
+      const pick=k=>obCurList(Object.fromEntries(Object.entries(byCur).map(([cur,x])=>[cur,x[k]])));
+      return{d:pick('debit'),c:pick('credit'),b:pick('balance')};
     };
-    const cell=(list,cls,prefix='')=>list.length?list.map(([cur,v])=><div key={cur} className={cls}>{prefix}{obCurFmt(cur,v)}</div>):<span style={{color:'var(--g300)'}}>—</span>;
+    const none=<span style={{color:'var(--g300)'}}>—</span>;
+    const cell=list=>list.length?list.map(([cur,v])=><div key={cur} className="ct-plain">{obCurFmt(cur,v)}</div>):none;
+    const balCell=list=>list.length?list.map(([cur,v])=><div key={cur} className={v>0?'ct-recv':'ct-pay'}>{obCurFmt(cur,Math.abs(v))}<span className="ct-bal-tag">{obBalTag(v)}</span></div>):none;
+    const txt=l=>l.map(([cur,v])=>obCurFmt(cur,v)).join(' · ');
     const openStatement=c=>{setSelectedContactId(c.id);go('cust_statement');};
     const bulk=useBulkSelect(f.map(c=>c.id));
     const picked=f.filter(c=>bulk.has(c.id));
@@ -3882,7 +3903,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
       const n=normName(c.company);
       const named=d=>!!n&&normName(d.client&&d.client.company)===n;
       const supplied=d=>d.supplierId===c.id||(!!n&&normName(d.supplierCompany)===n);
-      return salesQuotes.some(named)||salesInvoices.some(named)||[...purchaseQuotes,...purchaseOrders,...receivedInvoices,...srcQuotes,...srcInvoices].some(supplied)||bankTx.some(t=>t.contactId===c.id);
+      return salesQuotes.some(named)||salesInvoices.some(named)||[...purchaseQuotes,...purchaseOrders,...receivedInvoices,...srcQuotes,...srcInvoices].some(supplied)||bankTx.some(t=>t.contactId===c.id)||virmans.some(v=>v.debitId===c.id||v.creditId===c.id);
     };
     const pickedFree=picked.filter(c=>!inUse(c));
     const bulkDelete=()=>{
@@ -3898,7 +3919,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
     return(<div className="content">
       <ListTools q={q} onQ={setQ} placeholder={tr("Search...")}/>
       <BulkBar bulk={bulk}>
-        <BulkBtn onClick={()=>exportExcel([['Company','Contact','Email','Phone','Type','Address','Receivable','Payable'],...picked.map(c=>{const p=pos(c);const txt=l=>l.map(([cur,v])=>obCurFmt(cur,v)).join(' · ');return[c.company||'',c.contact||'',c.email||'',c.phone||'',typeLabel(c),c.address||'',txt(p.a),txt(p.b)];})],'contacts')}>{tr("Export selected")}</BulkBtn>
+        <BulkBtn onClick={()=>exportExcel([['Company','Contact','Email','Phone','Type','Address','Debit','Credit','Balance'],...picked.map(c=>{const p=pos(c);return[c.company||'',c.contact||'',c.email||'',c.phone||'',typeLabel(c),c.address||'',txt(p.d),txt(p.c),p.b.map(([cur,v])=>obCurFmt(cur,Math.abs(v))+' '+obBalTag(v)).join(' · ')];})],'contacts')}>{tr("Export selected")}</BulkBtn>
         <BulkBtn icon="trash" danger badge={pickedFree.length} disabled={!pickedFree.length} onClick={bulkDelete}>{tr("Delete")}</BulkBtn>
       </BulkBar>
       {f.length===0?<div className="tcard"><div className="empty"><Ico n="customers" size={38}/><div className="empty-t">{tr("No customers yet")}</div></div></div>:(
@@ -3910,7 +3931,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
             <SortTh k="email" sort={sort} onSort={onSort}>{tr("Email")}</SortTh>
             <SortTh k="phone" sort={sort} onSort={onSort}>{tr("Phone")}</SortTh>
             <SortTh k="type" sort={sort} onSort={onSort}>{tr("Type")}</SortTh>
-            <th className="tar">{tr("Receivable")}</th><th className="tar">{tr("Payable")}</th>
+            <th className="tar">{tr("Debit")}</th><th className="tar">{tr("Credit")}</th><th className="tar">{tr("Balance")}</th>
             <th>{tr("Actions")}</th>
           </tr></thead>
           <tbody>{f.slice((pg-1)*ps,pg*ps).map(c=>{const p=pos(c);return(<tr key={c.id} className={'ct-row'+(bulk.has(c.id)?' is-sel':'')} onClick={()=>openStatement(c)}>
@@ -3919,9 +3940,10 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
             <td><span className="fit-cut fc-name" title={c.contact||undefined}>{c.contact||'—'}</span></td>
             <td onClick={e=>e.stopPropagation()}>{c.email?<a href={`mailto:${c.email}`} className="fit-cut fc-mail" title={c.email} style={{color:'var(--blue)',textDecoration:'none'}}>{c.email}</a>:'—'}</td>
             <td style={{color:'var(--g600)'}}><span className="fit-cut fc-tel" title={c.phone||undefined}>{c.phone||'—'}</span></td>
-            <td style={{color:'var(--g600)',fontSize:12}}>{typeLabel(c)}{c.groupCompany&&(c.type==='supplier'||c.type==='both')&&<span className="mt-tag ok" style={{marginLeft:6}}>{tr("Group")}</span>}</td>
-            <td className="tar">{p.plain?cell(p.a,'ct-plain',tr('Total received')+' '):cell(p.a,'ct-recv')}</td>
-            <td className="tar">{p.plain?cell(p.b,'ct-plain',tr('Total paid')+' '):cell(p.b,'ct-pay')}</td>
+            <td style={{color:'var(--g600)',fontSize:12}}>{typeLabel(c)}{c.groupCompany&&(c.type==='supplier'||c.type==='both')&&<div><span className="mt-tag ok">{tr("Group")}</span></div>}</td>
+            <td className="tar">{cell(p.d)}</td>
+            <td className="tar">{cell(p.c)}</td>
+            <td className="tar">{balCell(p.b)}</td>
             <td onClick={e=>e.stopPropagation()}><div className="aw">
               <button className="ab" onClick={()=>openStatement(c)} title={tr("Statement")} aria-label={tr("Statement")}><Ico n="eye"/></button>
               <button className="ab" onClick={()=>{setCur(c);go('cust_form');}} title={tr("Edit")} aria-label={tr("Edit")}><Ico n="edit"/></button>
@@ -4378,7 +4400,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
 
   // Sidebar + page header menu: Dashboard first, then the sections above
   const NAV=[{k:'home',ico:'home',lbl:tr('Dashboard')},...SB];
-  const isNav=k=>view===k||view===k+'_form'||view===k+'_preview'||(k==='expenses'&&(view==='proj_expenses'||view==='pexp_form'))||(k==='bank'&&view.startsWith('bank_'))||(k==='customers'&&view==='cust_statement');
+  const isNav=k=>view===k||view===k+'_form'||view===k+'_preview'||(k==='expenses'&&(view==='proj_expenses'||view==='pexp_form'))||(k==='bank'&&view.startsWith('bank_'))||(k==='customers'&&(view==='cust_statement'||view==='virman_form'));
 
   const selectedBank=(co.banks||[]).find(b=>b.id===selectedBankId)||null;
   const titles={home:tr('Dashboard'),proj_expenses:tr('Expenses'),cost_estimates:tr('Approximate Cost'),sales_quotes:tr('Sales Quotations'),sales_invoices:tr('Sales Invoices'),purchase_quotes:tr('Received Quotes'),purchase_orders:tr('Purchase Orders'),received_invoices:tr('Received Invoices'),source_quotes:tr('Sub-supplier Quotes'),source_invoices:tr('Sub-supplier Invoices'),projects:tr('Projects'),proj_detail:(cur&&cur.name)||tr('Project'),proj_matching:(cur&&cur.name)||tr('Project'),product_pool:tr('Product Pool'),expenses:tr('Expenses'),customers:tr('Customers'),documents:tr('Documents'),settings:tr('Settings'),exp_cats:tr('Expense Categories'),bank:tr('Bank Accounts')};
@@ -4392,7 +4414,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
       <div className="main">
         <div className="fh-slot"/>
         <React.Fragment key={navSeq}>
-        {!['sales_invoice_edit','received_invoice_form','proj_detail','proj_matching','sales_quote_preview','sales_invoice_preview','pq_preview','po_preview','ri_preview','sales_quote_form','sales_invoice_form','pq_form','po_form','ri_form','source_quotes_form','source_invoices_form','cost_estimates_form','proj_form','exp_form','pexp_form','cust_form','exp_cats','exp_import','bank_detail','bank_tx_form','bank_fx_form','cust_statement'].includes(view)&&
+        {!['sales_invoice_edit','received_invoice_form','proj_detail','proj_matching','sales_quote_preview','sales_invoice_preview','pq_preview','po_preview','ri_preview','sales_quote_form','sales_invoice_form','pq_form','po_form','ri_form','source_quotes_form','source_invoices_form','cost_estimates_form','proj_form','exp_form','pexp_form','cust_form','exp_cats','exp_import','bank_detail','bank_tx_form','bank_fx_form','cust_statement','virman_form'].includes(view)&&
           <PageHeader sb={NAV} isActive={isNav} onGo={goGuarded} session={session} title={titles[view]||''}>
             {view==='cost_estimates'&&<Btn v="bp bsm" onClick={()=>{setCur(mkCostEst());go('cost_estimates_form');}}><Ico n="plus"/>{tr("New Approximate Cost")}</Btn>}
             {view==='sales_quotes'&&<Btn v="bp bsm" onClick={()=>{setCur({...mkSalesQuote(null,0),number:docNum('sq')});go('sales_quote_form');}}><Ico n="plus"/>{tr("New Quotation")}</Btn>}
@@ -4406,6 +4428,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
             {view==='product_pool'&&<Btn v="bex bsm" onClick={()=>exportExcel(poolExport(poolItems),'product-pool')}>{tr("Export Excel")}</Btn>}
             {view==='expenses'&&<div style={{display:'flex',gap:7}}><Btn v="bgh bsm" onClick={()=>go('exp_cats')}><Ico n="tag"/>{tr("Categories")}</Btn><Btn v="bp bsm" onClick={()=>{setCur(mkExpense());go('exp_form');}}><Ico n="plus"/>{tr("New Expense")}</Btn></div>}
             {view==='proj_expenses'&&<div style={{display:'flex',gap:7}}><Btn v="bgh bsm" onClick={()=>go('exp_cats')}><Ico n="tag"/>{tr("Categories")}</Btn><Btn v="bp bsm" onClick={()=>{setCur(mkProjExpense());go('pexp_form');}}><Ico n="plus"/>{tr("New Project Expense")}</Btn></div>}
+            {view==='customers'&&<Btn v="bgh bsm" onClick={()=>{setCur(mkVirman());go('virman_form');}}><Ico n="convert"/>{tr("Contact Transfer")}</Btn>}
             {view==='customers'&&<Btn v="bp bsm" onClick={()=>{setCur({id:null,contact:'',email:'',phone:'',address:'',company:'',notes:'',type:'customer'});go('cust_form');}}><Ico n="plus"/>{tr("New Customer")}</Btn>}
             {view==='bank'&&<Btn v="bp bsm" onClick={()=>setEditingBank({id:null,accountName:'',accountNumber:'',iban:'',bic:'',currency:'GBP',openingBalance:'',isDefault:!(co.banks||[]).length})}><Ico n="plus"/>{tr("New Account")}</Btn>}
             {view==='documents'&&<Btn v="bp bsm" onClick={()=>{setDocToEdit({id:null,name:'',category:'',file:'',fileType:'',uploadDate:td()});setShowDocForm(true);}}><Ico n="plus"/>{tr("Upload Document")}</Btn>}
@@ -4430,7 +4453,10 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
         {view==='expenses'&&<S.ExpensesView/>}
         {view==='proj_expenses'&&<S.ProjExpensesView/>}
         {view==='customers'&&<S.CustomersView/>}
-        {view==='cust_statement'&&customers.find(c=>c.id===selectedContactId)&&<OpsContactStatement contact={customers.find(c=>c.id===selectedContactId)} {...ledgerData} onBack={()=>go('customers')} onEdit={c=>{setCur(c);go('cust_form');}}/>}
+        {view==='cust_statement'&&customers.find(c=>c.id===selectedContactId)&&<OpsContactStatement contact={customers.find(c=>c.id===selectedContactId)} {...ledgerData} onBack={()=>go('customers')} onEdit={c=>{setCur(c);go('cust_form');}}
+          onEditVirman={v=>{setCur(v);go('virman_form');}} onDeleteVirman={handleDeleteVirman}/>}
+        {view==='virman_form'&&cur&&<OpsVirmanForm virman={cur} contacts={customers} sales={salesInvoices} bills={receivedInvoices} allocSources={[...bankTx,...virmans]}
+          onSave={handleSaveVirman} onCancel={()=>go(prev)} onDelete={v=>handleDeleteVirman(v).then(ok=>{if(ok)go(prev);})} dirtyRef={dirtyCheckRef}/>}
         {view==='documents'&&<S.DocumentsView/>}
         {view==='settings'&&<S.OpsSettings/>}
         {view==='bank'&&<OpsBankAccounts banks={co.banks||[]} accountBalance={bank.accountBalance} onOpen={b=>{setSelectedBankId(b.id);go('bank_detail');}} onEdit={b=>setEditingBank(b)} onDelete={bank.deleteBank} onSetDefault={bank.setDefaultBank}/>}
@@ -4439,7 +4465,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
           onExchange={()=>{setCur({id:null,date:td(),fromAccountId:selectedBank.id,toAccountId:((co.banks||[]).find(b=>b.id!==selectedBank.id)||{}).id||'',sold:'',rate:'',fee:'',feeCategory:'',received:'',reference:'',description:''});go('bank_fx_form');}}
           onEdit={bank.editTx} onDelete={bank.handleDeleteBankTx}/>}
         {view==='bank_fx_form'&&cur&&<OpsFxForm fx={cur} banks={co.banks||[]} cats={expCats} accountBalance={bank.accountBalance} onSave={bank.handleSaveFx} onCancel={()=>go(prev)} onList={()=>goGuarded('bank')} dirtyRef={dirtyCheckRef}/>}
-        {view==='bank_tx_form'&&cur&&(co.banks||[]).some(b=>b.id===cur.accountId)&&<OpsBankTxForm tx={cur} account={(co.banks||[]).find(b=>b.id===cur.accountId)} cats={expCats} incomeCats={incomeCats} contacts={customers} bankTx={bankTx} invoices={bankInvoices} receivedInvoices={bankReceived} onSave={bank.handleSaveBankTx} onCancel={()=>go(prev)} onList={()=>goGuarded('bank')} dirtyRef={dirtyCheckRef}/>}
+        {view==='bank_tx_form'&&cur&&(co.banks||[]).some(b=>b.id===cur.accountId)&&<OpsBankTxForm tx={cur} account={(co.banks||[]).find(b=>b.id===cur.accountId)} cats={expCats} incomeCats={incomeCats} contacts={customers} bankTx={[...bankTx,...virmans]} invoices={bankInvoices} receivedInvoices={bankReceived} onSave={bank.handleSaveBankTx} onCancel={()=>go(prev)} onList={()=>goGuarded('bank')} dirtyRef={dirtyCheckRef}/>}
         {/* FORMS */}
         {view==='sales_quote_form'&&cur&&<S.SalesQuoteForm quote={cur} onSave={handleSaveSQ} onCancel={()=>go('sales_quotes')}/>}
         {view==='sales_invoice_form'&&cur&&<S.SalesInvoiceForm invoice={cur} onSave={handleSaveSI} onCancel={()=>go(cur.quoteId?'sales_quotes':'sales_invoices')}/>}
@@ -4576,7 +4602,7 @@ const obCurFmt=(cur,n)=>`${n<0?'-':''}${CURR[cur]||''}${fmt(Math.abs(n))}`;
 
 // Account, transaction and exchange actions; docs={invoice:{list,set,unpaid},received:{list,set,unpaid}}, where unpaid is
 // the status a document goes back to when its payments are removed. txView / fxView: the form views.
-function makeOpsBankActions({banks,setBanks,bankTx,sBankTx,docs,showToast,go,prev,setCur,txView,fxView}){
+function makeOpsBankActions({banks,setBanks,bankTx,sBankTx,extraAllocs=[],docs,showToast,go,prev,setCur,txView,fxView}){
   const saveBank=bank=>{
     const idx=banks.findIndex(b=>b.id===bank.id);
     let next=idx>=0?banks.map((b,i)=>i===idx?bank:b):[...banks,bank];
@@ -4585,9 +4611,10 @@ function makeOpsBankActions({banks,setBanks,bankTx,sBankTx,docs,showToast,go,pre
   };
   // Paid / Partially Paid follow the payments allocated to a document. Only documents touched by the
   // change are updated, so statuses set by hand on other documents (e.g. old records) are left alone.
-  const syncDocStatuses=(nextTx,refs)=>{
+  // Contact transfers (extraAllocs) settle documents too; a transfer save passes the new list of them as others.
+  const syncDocStatuses=(nextTx,refs,others=extraAllocs)=>{
     if(!refs.length)return;
-    const alloc=obAllocatedByDoc(nextTx);
+    const alloc=obAllocatedByDoc([...nextTx,...others]);
     const keys=new Set(refs.map(r=>obDocKey(r.type,r.id)));
     ['invoice','received'].forEach(type=>{
       const g=docs[type];
@@ -4702,7 +4729,7 @@ function makeOpsBankActions({banks,setBanks,bankTx,sBankTx,docs,showToast,go,pre
     if(t.xpayLeg==='fee'){const pay=bankTx.find(x=>x.xpay&&x.xpay.id===t.xpay.id&&x.xpayLeg==='pay');if(pay){setCur(pay);go(txView);}return;}
     setCur(t);go(txView);
   };
-  return{saveBank,deleteBank,setDefaultBank,accountBalance,handleSaveBankTx,handleDeleteBankTx,handleSaveFx,editTx};
+  return{saveBank,deleteBank,setDefaultBank,accountBalance,handleSaveBankTx,handleDeleteBankTx,handleSaveFx,editTx,syncDocStatuses};
 }
 
 function OpsBankAccountModal({bank,onSave,onCancel}){
@@ -5144,18 +5171,19 @@ function OpsFxForm({fx:init,banks,cats,accountBalance,onSave,onCancel,onList,dir
 }
 
 // ── Contact balances and statement (Sales & Procurement) ──
-// A separate copy of the Official portal's contact statement, reading this portal's documents: sales invoices name
+// Started as a copy of the Official portal's contact statement, reading this portal's documents: sales invoices name
 // their customer in client.company (or client.contact), received invoices their supplier in supplierId / supplierCompany.
-// Signed amounts: positive = the contact owes us more, negative = we owe them more.
-// Sales invoices (not draft/cancelled) +, received invoices (not cancelled) −, money in −, money out +.
+// Every contact is followed the same way, whatever its relationship: debits and credits, and the difference is the balance.
+// Debit (+, owed to us): sales invoices (not draft/cancelled), money out, the debit side of a contact transfer.
+// Credit (−, owed by us or paid to us): received invoices (not cancelled), money in, the credit side of a contact transfer.
 const obNorm=v=>(v||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('tr');
-const obContactLedger=(c,{sales:allSales,bills:allBills,bankTx,banks})=>{
+const obContactLedger=(c,{sales:allSales,bills:allBills,bankTx,virmans=[],banks})=>{
   const name=obContactName(c),key=obNorm(name);
   const accCur=id=>((banks.find(b=>b.id===id)||{}).currency)||'GBP';
   const sales=allSales.filter(d=>!!key&&obNorm(d.client&&(d.client.company||d.client.contact))===key);
   const bills=allBills.filter(d=>d.supplierId===c.id||(!!key&&obNorm(d.supplierCompany)===key));
   const own=new Set([...sales.map(d=>obDocKey('invoice',d.id)),...bills.map(d=>obDocKey('received',d.id))]);
-  const paidTo=obAllocatedByDoc(bankTx);
+  const paidTo=obAllocatedByDoc([...bankTx,...virmans]);
   const entries=[];
   sales.filter(d=>d.status!=='draft'&&d.status!=='cancelled').forEach(d=>entries.push({id:'d'+d.id,date:d.date||'',kind:'invoice',ref:d.number,desc:'Sales invoice',cur:d.currency||'GBP',amount:obDocTotal(d),doc:d}));
   bills.filter(d=>d.status!=='cancelled').forEach(d=>entries.push({id:'d'+d.id,date:d.date||'',kind:'bill',ref:d.number,desc:'Received invoice',cur:d.currency||'GBP',amount:-obDocTotal(d),doc:d}));
@@ -5171,13 +5199,20 @@ const obContactLedger=(c,{sales:allSales,bills:allBills,bankTx,banks})=>{
       desc:(t.description||(t.type==='in'?'Payment received':'Payment made'))+(t.xpay?` · ${obCurFmt(accCur(t.accountId),t.xpay.total)} via ${accCur(t.accountId)} account`:''),
       cur:t.xpay?t.xpay.currency:accCur(t.accountId),amount:t.type==='in'?-amt:amt,tx:t});
   });
+  // A contact transfer moves an amount from one contact's account to another's: debit on one side, credit on the other
+  virmans.forEach(v=>{
+    const side=v.debitId===c.id?1:v.creditId===c.id?-1:0;
+    if(!side)return;
+    const other=side>0?v.creditName:v.debitName;
+    entries.push({id:'v'+v.id,date:v.date||'',kind:'virman',ref:(v.allocations||[]).map(a=>a.number).filter(Boolean).join(', ')||v.reference||'',
+      desc:(v.description?v.description+' · ':'')+`${side>0?'from':'to'} ${other||'—'}`,cur:v.currency||'GBP',amount:side*(+v.amount||0),virman:v});
+  });
   // Chronological, then by document number, so the running balance matches the table read bottom-up
   entries.sort((a,b)=>natCmp(a.date,b.date)||natCmp(a.ref,b.ref));
   const byCur={};
   entries.forEach(e=>{
-    const s=byCur[e.cur]||(byCur[e.cur]={invoiced:0,billed:0,received:0,paid:0,balance:0});
-    if(e.kind==='invoice')s.invoiced+=e.amount;else if(e.kind==='bill')s.billed-=e.amount;
-    else if(e.kind==='in')s.received-=e.amount;else s.paid+=e.amount;
+    const s=byCur[e.cur]||(byCur[e.cur]={debit:0,credit:0,balance:0});
+    if(e.amount>0)s.debit+=e.amount;else s.credit-=e.amount;
     s.balance+=e.amount;
   });
   Object.values(byCur).forEach(s=>Object.keys(s).forEach(k=>{s[k]=obR2(s[k]);}));
@@ -5188,28 +5223,16 @@ const obContactLedger=(c,{sales:allSales,bills:allBills,bankTx,banks})=>{
     .filter(x=>x.outstanding>0.005).sort((a,b)=>(a.d.dueDate||a.d.date||'')<(b.d.dueDate||b.d.date||'')?-1:1);
   return{entries,byCur,open};
 };
-// This portal's relationships: customer, supplier, both, sub-supplier (source, counted as a supplier)
-const obPartyType=c=>c.type==='source'?'supplier':(c.type||'customer');
 const obTypeLabel=c=>({supplier:tr('Supplier'),both:tr('Customer & Supplier'),source:tr('Sub-supplier'),owner:tr('Partner'),employee:tr('Employee'),expense:tr('Expense')})[c.type]||tr('Customer');
-// Customers and suppliers carry a balance; partners, employees and expense payees only show what was paid / received
-const obIsTrading=c=>['customer','supplier','both','source'].includes(c.type||'customer');
-// What the contact owes us (receivable) and what we owe them (payable), per currency
-const obContactPositions=(c,byCur)=>{
-  const t=obPartyType(c);const R={},P={};
-  Object.entries(byCur).forEach(([cur,s])=>{
-    if(t==='customer')R[cur]=s.balance;
-    else if(t==='supplier')P[cur]=-s.balance;
-    else{R[cur]=obR2(s.invoiced-s.received);P[cur]=obR2(s.billed-s.paid);}
-  });
-  return{R,P};
-};
 const obCurList=m=>Object.entries(m).filter(([,v])=>Math.abs(v)>0.005);
+// A balance as on a statement: the amount with D (debit: they owe us) or C (credit: we owe them)
+const obBalTag=v=>v>0.005?tr('D'):v<-0.005?tr('C'):'';
 
-function OpsContactStatement({contact:c,sales,bills,bankTx,banks,onBack,onEdit}){
-  const{entries,byCur,open}=obContactLedger(c,{sales,bills,bankTx,banks});
+function OpsContactStatement({contact:c,sales,bills,bankTx,virmans,banks,onBack,onEdit,onEditVirman,onDeleteVirman}){
+  const{entries,byCur,open}=obContactLedger(c,{sales,bills,bankTx,virmans,banks});
   const curs=Object.keys(byCur);
   const[cur,setCur]=useState(curs[0]||'GBP');
-  const s=byCur[cur]||{invoiced:0,billed:0,received:0,paid:0,balance:0};
+  const s=byCur[cur]||{debit:0,credit:0,balance:0};
   let running=0;
   const rows=entries.filter(e=>e.cur===cur).map(e=>{running=obR2(running+e.amount);return{...e,balance:running};});
   const{sort:oSort,onSort:onOSort}=useSort();
@@ -5218,12 +5241,8 @@ function OpsContactStatement({contact:c,sales,bills,bankTx,banks,onBack,onEdit})
   // Fed newest-first so equal keys keep the reverse-chronological order the balances were built in
   const stRows=sortRows([...rows].reverse(),stSort,{date:e=>e.date,no:e=>e.ref,type:e=>e.kind,desc:e=>e.desc,debit:e=>e.amount>0?e.amount:0,credit:e=>e.amount<0?-e.amount:0,balance:e=>e.balance});
   const name=obContactName(c);
-  const kindLabel={invoice:'Invoice',bill:'Received Invoice',in:'Money In',out:'Money Out'};
-  const balLabel=b=>Math.abs(b)<0.005?tr('Settled'):b>0?tr("{0} owes us", name):tr('We owe ')+name;
-  const cards=[
-    ...(s.invoiced?[['Invoiced',s.invoiced]]:[]),...(s.received?[['Total received',s.received]]:[]),
-    ...(s.billed?[['Billed to us',s.billed]]:[]),...(s.paid?[['Total paid',s.paid]]:[]),
-  ];
+  const kindLabel={invoice:'Invoice',bill:'Received Invoice',in:'Money In',out:'Money Out',virman:'Contact Transfer'};
+  const balNote=b=>Math.abs(b)<0.005?tr('Settled'):b>0?tr("{0} owes us", name):tr('We owe ')+name;
   const exportRows=()=>exportExcel([['Date','Reference','Type','Description','Debit','Credit','Balance'],...rows.map(e=>[e.date,e.ref,kindLabel[e.kind],e.desc,e.amount>0?e.amount:'',e.amount<0?-e.amount:'',e.balance])],`statement-${name.toLowerCase().replace(/[^a-z0-9]+/g,'-')}-${cur.toLowerCase()}`);
 
   return(<div className="content">
@@ -5234,8 +5253,13 @@ function OpsContactStatement({contact:c,sales,bills,bankTx,banks,onBack,onEdit})
     {curs.length>1&&<div className="st-tabs" style={{marginBottom:14}}>{curs.map(k=><button key={k} className={`st-tab${k===cur?' active':''}`} onClick={()=>setCur(k)}>{k}</button>)}</div>}
     {entries.length===0?<div className="tcard"><div className="empty"><Ico n="customers" size={36}/><div className="empty-t">{tr("No invoices or payments yet")}</div><div className="empty-s">{tr("Invoices in this name and bank transactions with this contact appear here")}</div></div></div>:(<>
       <div className="ct-cards">
-        {cards.map(([l,v])=><div key={l} className="ct-card"><div className="ct-card-l">{tr(l)}</div><div className="ct-card-v">{obCurFmt(cur,v)}</div></div>)}
-        {obIsTrading(c)&&<div className={`ct-card ct-bal${s.balance>0.005?' pos':s.balance<-0.005?' neg':''}`}><div className="ct-card-l">{balLabel(s.balance)}</div><div className="ct-card-v">{obCurFmt(cur,Math.abs(s.balance))}</div></div>}
+        <div className="ct-card"><div className="ct-card-l">{tr('Debit')}</div><div className="ct-card-v">{obCurFmt(cur,s.debit)}</div></div>
+        <div className="ct-card"><div className="ct-card-l">{tr('Credit')}</div><div className="ct-card-v">{obCurFmt(cur,s.credit)}</div></div>
+        <div className={`ct-card ct-bal${s.balance>0.005?' pos':s.balance<-0.005?' neg':''}`}>
+          <div className="ct-card-l">{tr('Balance')}</div>
+          <div className="ct-card-v">{obCurFmt(cur,Math.abs(s.balance))}{obBalTag(s.balance)&&<span className="ct-bal-tag">{obBalTag(s.balance)}</span>}</div>
+          <div className="ct-card-n">{balNote(s.balance)}</div>
+        </div>
       </div>
       {openRows.length>0&&<div className="tcard" style={{marginBottom:16}}>
         <div className="tcard-hdr"><span className="tcard-hdr-t">{tr("Open Documents")}</span></div>
@@ -5271,6 +5295,7 @@ function OpsContactStatement({contact:c,sales,bills,bankTx,banks,onBack,onEdit})
             <SortTh k="debit" sort={stSort} onSort={onStSort} className="tar">{tr("Debit")}</SortTh>
             <SortTh k="credit" sort={stSort} onSort={onStSort} className="tar">{tr("Credit")}</SortTh>
             <SortTh k="balance" sort={stSort} onSort={onStSort} className="tar">{tr("Balance")}</SortTh>
+            <th/>
           </tr></thead>
           <tbody>{stRows.map(e=><tr key={e.id}>
             <td style={{fontSize:12,color:'var(--g500)'}}>{fmtD(e.date)||'—'}</td>
@@ -5279,10 +5304,110 @@ function OpsContactStatement({contact:c,sales,bills,bankTx,banks,onBack,onEdit})
             <td style={{color:'var(--g600)'}}>{e.desc}</td>
             <td className="tar">{e.amount>0?obCurFmt(cur,e.amount):''}</td>
             <td className="tar">{e.amount<0?obCurFmt(cur,-e.amount):''}</td>
-            <td className="tar" style={{fontWeight:600,color:e.balance<-0.005?'var(--red)':'var(--g900)'}}>{obCurFmt(cur,e.balance)}</td>
+            <td className="tar" style={{fontWeight:600,color:e.balance<-0.005?'var(--red)':'var(--g900)'}}>{obCurFmt(cur,Math.abs(e.balance))}{obBalTag(e.balance)&&<span className="ct-bal-tag">{obBalTag(e.balance)}</span>}</td>
+            <td>{e.virman&&<div className="aw">
+              <button className="ab" onClick={()=>onEditVirman(e.virman)} title={tr("Edit")} aria-label={tr("Edit")}><Ico n="edit"/></button>
+              <button className="ab danger" onClick={()=>onDeleteVirman(e.virman)} title={tr("Delete")} aria-label={tr("Delete")}><Ico n="trash"/></button>
+            </div>}</td>
           </tr>)}</tbody>
         </table>
       </div>
     </>)}
   </div>);
+}
+
+// ── Contact transfer (virman) ──
+// Moves an amount from one contact's account to another's, without touching a bank account:
+// {id, date, amount, currency, debitId/debitName (the contact debited), creditId/creditName (the contact credited),
+//  reference, description, allocations:[{type:'received'|'invoice', id, number, amount}]}.
+// Example: the bank paid the owner, who paid a supplier's invoice with it → debit the supplier, credit the owner, and tick
+// the supplier's invoice. It can settle received invoices of the debited contact and sales invoices of the credited one;
+// those count as paid like bank payments do.
+function OpsVirmanForm({virman:init,contacts,sales,bills,allocSources,onSave,onCancel,onDelete,dirtyRef}){
+  const[v,setV]=useState(()=>({...init,allocations:init.allocations||[]}));
+  const[amountTouched,setAmountTouched]=useState(!!init.id||!!init.amount);
+  const _initStr=useRef(JSON.stringify(v));
+  const _isDirty=()=>JSON.stringify(v)!==_initStr.current;
+  const _handleCancel=()=>{if(_isDirty())askUnsaved().then(ok=>{if(ok)onCancel();});else onCancel();};
+  if(dirtyRef)dirtyRef.current=_isDirty;
+  const s=(k,val)=>setV(d=>({...d,[k]:val}));
+  const cur=v.currency||'GBP';
+  const sorted=[...contacts].sort((a,b)=>obContactName(a).localeCompare(obContactName(b),'tr'));
+  const debit=contacts.find(c=>c.id===v.debitId),credit=contacts.find(c=>c.id===v.creditId);
+  // Changing a contact or the currency clears the ticked invoices
+  const setParty=(k,id)=>setV(d=>({...d,[k]:id,allocations:d.allocations.filter(a=>k==='debitId'?a.type!=='received':a.type!=='invoice')}));
+  const setCurrency=c=>setV(d=>({...d,currency:c,allocations:[]}));
+  const allocs=v.allocations||[];
+  const others=obAllocatedByDoc(allocSources||[],init.id);
+  const openOf=(type,list,party)=>!party?[]:list.filter(d=>{
+      if(allocs.some(a=>a.type===type&&a.id===d.id))return true;
+      if(d.status==='cancelled'||(type==='invoice'&&d.status==='draft')||(d.currency||'GBP')!==cur)return false;
+      return type==='received'?d.supplierId===party.id||obNorm(d.supplierCompany)===obNorm(obContactName(party)):obNorm(d.client&&(d.client.company||d.client.contact))===obNorm(obContactName(party));
+    }).map(d=>{const total=obDocTotal(d);return{type,d,total,remaining:obR2(total-(others[obDocKey(type,d.id)]||0)),mine:allocs.find(a=>a.type===type&&a.id===d.id)};})
+    .filter(o=>o.mine||o.remaining>0.005);
+  const openDocs=[...openOf('received',bills,debit),...openOf('invoice',sales,credit)].sort((a,b)=>(a.d.date||'')<(b.d.date||'')?-1:1);
+  const allocTotal=obR2(allocs.reduce((t,a)=>t+(+a.amount||0),0));
+  const applyAllocs=fn=>setV(d=>{const allocations=fn(d.allocations||[]);const n={...d,allocations};if(!amountTouched)n.amount=allocations.length?String(obR2(allocations.reduce((t,a)=>t+(+a.amount||0),0))):'';return n;});
+  const toggleDoc=o=>applyAllocs(list=>{
+    if(list.some(a=>a.type===o.type&&a.id===o.d.id))return list.filter(a=>!(a.type===o.type&&a.id===o.d.id));
+    const left=amountTouched?obR2((+v.amount||0)-list.reduce((t,a)=>t+(+a.amount||0),0)):o.remaining;
+    return[...list,{type:o.type,id:o.d.id,number:o.d.number,amount:String(obR2(Math.min(o.remaining,left>0.005?left:o.remaining)))}];
+  });
+  const setAllocAmt=(o,val)=>applyAllocs(list=>list.map(a=>a.type===o.type&&a.id===o.d.id?{...a,amount:val}:a));
+  const trySave=()=>{
+    if(!v.date){uiAlert(tr('Enter a valid date.'));return;}
+    if(!(+v.amount>0)){uiAlert(tr('Enter an amount.'));return;}
+    if(!debit||!credit){uiAlert(tr('Select both contacts.'));return;}
+    if(debit.id===credit.id){uiAlert(tr('Choose two different contacts.'));return;}
+    for(const o of openDocs){if(o.mine&&(!(+o.mine.amount>0)||+o.mine.amount>o.remaining+0.005)){uiAlert(tr("Amount for {0} must be between 0 and its outstanding {1}.", o.d.number, obCurFmt(cur,o.remaining)));return;}}
+    if(allocTotal>+v.amount+0.005){uiAlert(tr("The invoices total {0}, more than the transfer of {1}.", obCurFmt(cur,allocTotal), obCurFmt(cur,+v.amount)));return;}
+    onSave({...v,id:v.id||uid(),amount:obR2(+v.amount),currency:cur,debitName:obContactName(debit),creditName:obContactName(credit),
+      description:toSentenceCase(v.description||''),reference:(v.reference||'').trim(),allocations:allocs.map(a=>({...a,amount:obR2(+a.amount)}))});
+  };
+  const contactSelect=(k,val)=>(<select value={val||''} onChange={e=>setParty(k,e.target.value)} className="fi">
+    <option value="">{tr('— Select contact —')}</option>
+    {sorted.map(c=><option key={c.id} value={c.id}>{obContactName(c)} · {obTypeLabel(c)}</option>)}
+  </select>);
+
+  return(<div className="content"><div className="fw">
+    <FormHeader parent={'customers'} onBack={_handleCancel} title={<>{init.id?tr('Edit Contact Transfer'):tr('New Contact Transfer')}</>}>
+      {init.id&&onDelete&&<Btn v="bgh bsm" onClick={()=>onDelete(init)}><Ico n="trash"/>{tr('Delete')}</Btn>}
+      <Btn v="bp bsm" onClick={trySave}>{tr("Save")}</Btn>
+    </FormHeader>
+    <div className="fc"><div className="fct">{tr("Details")}</div>
+      <div className="fg g4">
+        <Fld label={tr("Date")}><input type="date" value={v.date||''} onChange={e=>s('date',e.target.value)} className="fi"/></Fld>
+        <Fld label={tr("Amount")}><input type="number" value={v.amount||''} onChange={e=>{setAmountTouched(true);s('amount',e.target.value);}} className="fi" placeholder="0.00" min="0" step=".01"/></Fld>
+        <Fld label={tr("Currency")}><select value={cur} onChange={e=>setCurrency(e.target.value)} className="fi">{Object.keys(CURR).map(k=><option key={k} value={k}>{k} ({CURR[k]})</option>)}</select></Fld>
+        <Fld label={tr("Reference")}><input value={v.reference||''} onChange={e=>s('reference',e.target.value)} className="fi" placeholder={tr("Ref No")}/></Fld>
+      </div>
+      <div className="fg g2" style={{marginTop:12}}>
+        <Fld label={tr("Debit (contact debited) *")}>{contactSelect('debitId',v.debitId)}<span className="fx-hint">{tr("Who is treated as paid, e.g. the supplier whose invoice was paid")}</span></Fld>
+        <Fld label={tr("Credit (contact credited) *")}>{contactSelect('creditId',v.creditId)}<span className="fx-hint">{tr("Who the money went through, e.g. the partner who made the payment")}</span></Fld>
+      </div>
+      {debit&&credit&&+v.amount>0&&<div className="fx-calc">{tr("{0} is debited and {1} is credited with {2}.", obContactName(debit), obContactName(credit), obCurFmt(cur,+v.amount))}</div>}
+      {(debit||credit)&&<div className="tx-alloc">
+        <div className="tx-alloc-t">{tr('Invoices settled by this transfer')} <span>{tr("(optional · {0})", cur)}</span></div>
+        {openDocs.length===0?<div className="fx-hint">{tr("No open invoices in {0}: received invoices of the debited contact and sales invoices of the credited contact are listed here.", cur)}</div>:(
+        <table className="tx-alloc-tbl">
+          <thead><tr><th/><th>{tr("Document")}</th><th>{tr("Type")}</th><th>{tr("Date")}</th><th className="tar">{tr("Total")}</th><th className="tar">{tr("Outstanding")}</th><th className="tar">{tr("This transfer")}</th></tr></thead>
+          <tbody>{openDocs.map(o=>(
+            <tr key={o.type+o.d.id} className={o.mine?'on':''}>
+              <td><input type="checkbox" checked={!!o.mine} onChange={()=>toggleDoc(o)} aria-label={tr('Settle ')+o.d.number}/></td>
+              <td style={{fontWeight:600}}>{o.d.number||'—'}</td>
+              <td style={{color:'var(--g500)'}}>{o.type==='received'?tr('Received Invoice'):tr('Sales Invoice')}</td>
+              <td style={{color:'var(--g500)'}}>{fmtD(o.d.date)||'—'}</td>
+              <td className="tar">{obCurFmt(cur,o.total)}</td>
+              <td className="tar">{obCurFmt(cur,o.remaining)}</td>
+              <td className="tar">{o.mine?<input type="number" value={o.mine.amount} onChange={e=>setAllocAmt(o,e.target.value)} className="fi tx-alloc-in" min="0" step=".01"/>:<span style={{color:'var(--g300)'}}>—</span>}</td>
+            </tr>))}</tbody>
+        </table>)}
+        {allocs.length>0&&<div className={`tx-alloc-sum${allocTotal>(+v.amount||0)+0.005?' over':''}`}>{tr("Allocated")} <strong>{obCurFmt(cur,allocTotal)}</strong> {tr("of")} {obCurFmt(cur,+v.amount||0)}</div>}
+      </div>}
+      <div className="fg g1" style={{marginTop:12}}>
+        <Fld label={tr("Description")}><input value={v.description||''} onChange={e=>s('description',e.target.value)} className="fi" placeholder={tr("What was this for?")}/></Fld>
+      </div>
+    </div>
+    <div className="fact"><Btn v="bgh bsm" onClick={_handleCancel}>{tr("Cancel")}</Btn><Btn v="bp bsm" onClick={trySave}>{tr("Save")}</Btn></div>
+  </div></div>);
 }
