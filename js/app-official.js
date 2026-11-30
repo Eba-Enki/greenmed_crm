@@ -69,6 +69,71 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
     setView('home');setCur(null);
   },[]);
 
+  // Records in another currency without a GBP rate (saved before rates existed, or while HMRC could not be reached)
+  // get the HMRC rate of their month; a rate already there, typed in or not, is never touched. Runs on every load,
+  // so a month HMRC could not give this time is filled the next time. Works on the stored copy, read again after
+  // the rates arrive, so nothing typed in the meantime is lost.
+  useEffect(()=>{
+    let live=true;
+    const missing=r=>!(+r>0);
+    const scan=()=>{
+      const banks=((LS.get(ns+'co')||{}).banks)||[];
+      const cur=id=>accCurOf(id,banks);
+      const docs=[...(LS.get(ns+'i')||[]),...(LS.get(ns+'r')||[])].filter(d=>(d.currency||HOME_CUR)!==HOME_CUR&&missing(d.gbpRate)&&d.date).map(d=>[d.date,d.currency]);
+      const txs=(LS.get(ns+'banktx')||[]).flatMap(t=>{
+        if(t.fx)return t.fx.fromCurrency!==HOME_CUR&&t.fx.toCurrency!==HOME_CUR&&missing(t.fx.gbpRate)&&t.date?[[t.date,t.fx.fromCurrency]]:[];
+        return cur(t.accountId)!==HOME_CUR&&missing(t.gbpRate)&&t.date?[[t.date,cur(t.accountId)]]:[];
+      });
+      const opening=banks.filter(b=>(b.currency||HOME_CUR)!==HOME_CUR&&+b.openingBalance&&missing(b.openingGbpRate)&&openingDate(b)).map(b=>[openingDate(b),b.currency]);
+      return[...docs,...txs,...opening];
+    };
+    // An opening balance without its own date counts from the account's first transaction
+    const openingDate=b=>b.openingBalanceDate||(LS.get(ns+'banktx')||[]).filter(t=>t.accountId===b.id&&t.date).map(t=>t.date).sort()[0]||'';
+    const months=[...new Set(scan().map(([d])=>monthOf(d)))];
+    if(!months.length)return;
+    Promise.allSettled(months.map(m=>hmrcMonth(m).then(r=>[m,r.rates||{}]))).then(res=>{
+      if(!live)return;
+      const book=Object.fromEntries(res.filter(x=>x.status==='fulfilled').map(x=>x.value));
+      const rate=(date,c)=>{const x=(book[monthOf(date)]||{})[c];return x>0?x:null;};
+      let n=0;
+      const fillDoc=d=>{if((d.currency||HOME_CUR)===HOME_CUR||!missing(d.gbpRate))return d;const x=rate(d.date,d.currency);if(!x)return d;n++;return{...d,gbpRate:x,gbpRateSrc:'hmrc'};};
+      const i0=LS.get(ns+'i')||[],r0=LS.get(ns+'r')||[];
+      const i1=i0.map(fillDoc),r1=r0.map(fillDoc);
+      if(i1.some((d,k)=>d!==i0[k]))si(i1);
+      if(r1.some((d,k)=>d!==r0[k]))sr(r1);
+      const co0=LS.get(ns+'co')||{};
+      const banks0=co0.banks||[];
+      const t0=LS.get(ns+'banktx')||[];
+      const t1=t0.map(t=>{
+        if(t.fx){
+          // An exchange between two non-GBP accounts takes the HMRC rate of its source currency; one with a GBP side
+          // needs no rate of its own. Either way its legs get their rates from the exchange (fxLegGbp).
+          let fx=t.fx;
+          if(fx.fromCurrency!==HOME_CUR&&fx.toCurrency!==HOME_CUR&&missing(fx.gbpRate)){const x=rate(t.date,fx.fromCurrency);if(!x)return t;fx={...fx,gbpRate:x,gbpRateSrc:'hmrc'};}
+          const g=fxLegGbp(fx,t.fxLeg);
+          if(fx===t.fx&&(!g.gbpRate||!missing(t.gbpRate)))return t;
+          n++;return{...t,fx,...g};
+        }
+        const c=accCurOf(t.accountId,banks0);
+        if(c===HOME_CUR||!missing(t.gbpRate))return t;
+        const x=rate(t.date,c);if(!x)return t;
+        n++;return{...t,gbpRate:x,gbpRateSrc:'hmrc'};
+      });
+      // The legs of one exchange share its fx object, so a rate given to one leg is passed on to the others
+      const fxOf={};t1.forEach(t=>{if(t.fx&&t.fx.gbpRate)fxOf[t.fx.id]=t.fx;});
+      const t2=t1.map(t=>{if(!t.fx||t.fx.gbpRate||!fxOf[t.fx.id])return t;const fx=fxOf[t.fx.id];return{...t,fx,...fxLegGbp(fx,t.fxLeg)};});
+      if(t2.some((t,k)=>t!==t0[k]))sBankTx(t2);
+      const banks1=banks0.map(b=>{
+        if((b.currency||HOME_CUR)===HOME_CUR||!+b.openingBalance||!missing(b.openingGbpRate))return b;
+        const x=rate(openingDate(b),b.currency);if(!x)return b;
+        n++;return{...b,openingGbpRate:x,openingGbpRateSrc:'hmrc'};
+      });
+      if(banks1.some((b,k)=>b!==banks0[k])){LS.set(ns+'co',{...co0,banks:banks1});setCo(c=>({...c,banks:banks1}));}
+      if(n)showToast(tr('GBP rates filled from HMRC for {0} records',n));
+    });
+    return()=>{live=false;};
+  },[]);
+
   const[navSeq,setNavSeq]=useState(0);
   const go=(v,from)=>{setPrev(from||view);setView(v);setNavSeq(n=>n+1);};
   const si=d=>{setInv(d);LS.set(ns+'i',d)};const sq=d=>{setQuo(d);LS.set(ns+'q',d)};
@@ -157,7 +222,9 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
       const accC=((co.banks||[]).find(b=>b.id===saved.accountId)||{}).currency||'GBP';
       saved.amount=r2(saved.type==='out'?x.total-x.fee:x.total+x.fee);saved.xpayLeg='pay';
       if(x.fee)legs.push({id:(prevFee&&prevFee.id)||uid(),accountId:saved.accountId,date:saved.date,kind:'expense',type:'out',amount:x.fee,category:x.feeCategory,
-        description:x.feeKind==='fx'?`Exchange difference${saved.contactName?' · '+saved.contactName:''}`:x.currency===accC?`Transfer fee${saved.contactName?' · '+saved.contactName:''}`:`Payment fee · ${saved.type==='out'?accC+' → '+x.currency:x.currency+' → '+accC}${saved.contactName?' · '+saved.contactName:''}`,reference:saved.reference||'',contactId:'',contactName:'',linkedDoc:null,allocations:[],xpay:x,xpayLeg:'fee'});
+        description:x.feeKind==='fx'?`Exchange difference${saved.contactName?' · '+saved.contactName:''}`:x.currency===accC?`Transfer fee${saved.contactName?' · '+saved.contactName:''}`:`Payment fee · ${saved.type==='out'?accC+' → '+x.currency:x.currency+' → '+accC}${saved.contactName?' · '+saved.contactName:''}`,reference:saved.reference||'',contactId:'',contactName:'',linkedDoc:null,allocations:[],xpay:x,xpayLeg:'fee',
+        // the fee is in the account's currency, so it takes the payment's GBP rate
+        ...(saved.gbpRate?{gbpRate:saved.gbpRate,gbpRateSrc:saved.gbpRateSrc}:{})});
     }else delete saved.xpay;
     const drop=new Set([saved.id,prevFee&&prevFee.id].filter(Boolean));
     const next=[...bankTx.filter(t=>!drop.has(t.id)),...legs];
@@ -201,15 +268,18 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
     const fx={id:f.id||uid(),fromAccountId:f.fromAccountId,toAccountId:f.toAccountId,
       fromCurrency:(from&&from.currency)||'GBP',toCurrency:(to&&to.currency)||'GBP',
       sold:+f.sold,rate:+f.rate,fee,feeCategory:fee?f.feeCategory:'',received:+f.received,note:(f.description||'').trim()};
+    // Between two non-GBP accounts the exchange keeps its own GBP rate (HMRC or typed in); see fxLegGbp
+    if(fx.fromCurrency!==HOME_CUR&&fx.toCurrency!==HOME_CUR)Object.assign(fx,gbpFields(fx.fromCurrency,f.gbpRate,f.gbpRateSrc));
+    dropUndef(fx);
     const prevLegs=bankTx.filter(t=>t.fx&&t.fx.id===fx.id);
     const legId=leg=>((prevLegs.find(t=>t.fxLeg===leg)||{}).id)||uid();
     const common={date:f.date,reference:(f.reference||'').trim(),linkedDoc:null,fx};
     const legs=[
-      {...common,id:legId('out'),fxLeg:'out',accountId:fx.fromAccountId,type:'out',amount:fx.sold,description:fx.note,category:''},
-      {...common,id:legId('in'),fxLeg:'in',accountId:fx.toAccountId,type:'in',amount:Math.round((fx.received+fee)*100)/100,description:fx.note,category:''},
+      {...common,id:legId('out'),fxLeg:'out',accountId:fx.fromAccountId,type:'out',amount:fx.sold,description:fx.note,category:'',...fxLegGbp(fx,'out')},
+      {...common,id:legId('in'),fxLeg:'in',accountId:fx.toAccountId,type:'in',amount:Math.round((fx.received+fee)*100)/100,description:fx.note,category:'',...fxLegGbp(fx,'in')},
     ];
     if(fee)legs.push({...common,id:legId('fee'),fxLeg:'fee',accountId:fx.toAccountId,type:'out',amount:fee,
-      description:`Exchange fee · ${fx.fromCurrency} → ${fx.toCurrency}`,category:fx.feeCategory});
+      description:`Exchange fee · ${fx.fromCurrency} → ${fx.toCurrency}`,category:fx.feeCategory,...fxLegGbp(fx,'fee')});
     sBankTx([...bankTx.filter(t=>!(t.fx&&t.fx.id===fx.id)),...legs]);
     showToast(tr('Exchange saved'));
     go(prev);
@@ -222,7 +292,7 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
   };
   const fxFormState=t=>({id:t.fx.id,date:t.date,fromAccountId:t.fx.fromAccountId,toAccountId:t.fx.toAccountId,
     sold:String(t.fx.sold),rate:String(t.fx.rate),fee:t.fx.fee?String(t.fx.fee):'',feeCategory:t.fx.feeCategory||'',received:String(t.fx.received),
-    reference:t.reference||'',description:t.fx.note!=null?t.fx.note:(t.description||'')});
+    reference:t.reference||'',description:t.fx.note!=null?t.fx.note:(t.description||''),gbpRate:t.fx.gbpRate,gbpRateSrc:t.fx.gbpRateSrc});
 
   // Automatic numbering can be switched off in Settings (e.g. to enter old documents with their
   // original numbers); then numbers are typed by hand and the counters stay where they are.
@@ -247,6 +317,9 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
   const mkRec=()=>({id:null,type:'received',number:'',supplier:'',supplierAddress:'',email:'',ref:'',date:td(),dueDate:addD(30),terms:'Due on Receipt',currency:'GBP',status:'pending',project:'',items:[{id:uid(),item:'',desc:'',qty:'1',unit:'',price:''}],notes:''});
   const handleSave=async docIn=>{
     let doc={...docIn,number:(docIn.number||'').trim()};
+    // Invoices and received invoices in another currency keep their GBP rate; pounds and other documents carry none
+    const ledgerDoc=doc.type==='invoice'||doc.type==='received';
+    doc=dropUndef({...doc,...gbpFields(ledgerDoc?doc.currency:HOME_CUR,doc.gbpRate,doc.gbpRateSrc)});
     if(doc.type!=='received'){
       if(!doc.number){uiAlert(tr('Enter a document number.'));return;}
       const dup=docsOfType(doc.type).find(d=>d.id!==doc.id&&(d.number||'').trim().toLowerCase()===doc.number.toLowerCase());
@@ -349,6 +422,9 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
             <Fld label={tr("Status")}><select value={doc.status||'draft'} onChange={e=>set('status',e.target.value)} className="fi">{sts.map(s=><option key={s} value={s}>{(SM[s]&&SM[s].l)||s}</option>)}</select></Fld>
             <Fld label={tr("Project")}><select value={doc.project||''} onChange={e=>set('project',e.target.value)} className="fi"><option value="">{tr("— None —")}</option>{projects.map(p=><option key={p.id} value={p.name}>{p.name}</option>)}</select></Fld>
           </div>
+          {(isInv||isRec)&&(doc.currency||'GBP')!==HOME_CUR&&<div className="fg g2" style={{marginTop:12}}>
+            <GbpRateField cur={doc.currency} date={doc.date} amount={dt(items)} rate={doc.gbpRate} src={doc.gbpRateSrc} onChange={(r,src)=>setDoc(d=>({...d,gbpRate:r,gbpRateSrc:src}))}/>
+          </div>}
         </div>
         <div className="fc"><div className="fct">{isRec||isPO?tr('Vendor / Supplier'):tr('Bill To')}</div>
           {(()=>{const pickList=customers.filter(c=>{const t=c.type||'customer';return(isRec||isPO)?(t==='supplier'||t==='both'):(t==='customer'||t==='both');});return pickList.length>0&&<div style={{marginBottom:12}}>
@@ -570,6 +646,89 @@ const allocatedByDoc=(txs,excludeTxId)=>{
   return m;
 };
 const curFmt=(cur,n)=>`${n<0?'-':''}${CURR[cur]||''}${fmt(Math.abs(n))}`;
+
+// ── GBP rates ──
+// Documents and bank transactions keep the currency they were made in; reports convert them to pounds with the
+// rate stored on each record:
+//   gbpRate     units of that currency per £1, as HMRC publishes them (EUR 1.2003 → €10,000 = £8,331.25)
+//   gbpRateSrc  'hmrc'   the HMRC monthly rate of the record's date, filled in automatically and refreshed when the
+//                        date or currency changes
+//               'manual' typed in (e.g. to match an earlier report); never overwritten
+//               'fx'     worked out from a currency exchange with a GBP account (the real pounds), not editable
+// Records in pounds carry no rate. Invoices and received invoices have one; quotations and orders do not.
+// Bank transactions have one when their account is not in pounds, for the account's currency; so does an
+// account's opening balance (openingGbpRate / openingGbpRateSrc).
+const HOME_CUR='GBP';
+const monthOf=date=>(date||td()).slice(0,7);
+const hmrcMonths={};
+const hmrcMonth=month=>hmrcMonths[month]||(hmrcMonths[month]=apiCall('hmrc_rates.php?month='+encodeURIComponent(month)).catch(e=>{delete hmrcMonths[month];throw e;}));
+const hmrcRate=async(date,cur)=>{
+  const r=await hmrcMonth(monthOf(date));
+  const x=r.rates&&r.rates[cur];
+  if(!(x>0))throw new Error(tr('HMRC has no rate for {0}',cur));
+  return x;
+};
+// Pounds for an amount in `cur`; null when the rate is still missing
+const toGbp=(amount,cur,rate)=>(!cur||cur===HOME_CUR)?r2(+amount||0):(+rate>0?r2((+amount||0)/ +rate):null);
+const gbpRateStr=r=>(+r).toLocaleString('en-GB',{minimumFractionDigits:4,maximumFractionDigits:6});
+const monthLabel=m=>{const[y,mo]=m.split('-');return new Date(+y,+mo-1,1).toLocaleDateString(LANG==='tr'?'tr-TR':'en-GB',{month:'short',year:'numeric'});};
+// For the reports: a document's total and a bank row's amount in pounds (null = rate missing)
+const docGbp=d=>toGbp(docTotal(d),d.currency||HOME_CUR,d.gbpRate);
+const accCurOf=(id,banks)=>((banks.find(b=>b.id===id)||{}).currency)||HOME_CUR;
+const txGbp=(t,banks)=>toGbp(t.amount,accCurOf(t.accountId,banks),t.gbpRate);
+// A rate kept on save: a number for another currency, dropped for pounds or when empty / not positive
+const gbpFields=(cur,rate,src,rk='gbpRate',sk='gbpRateSrc')=>cur&&cur!==HOME_CUR&&+rate>0?{[rk]:+rate,[sk]:src==='manual'?'manual':src||'hmrc'}:{[rk]:undefined,[sk]:undefined};
+const dropUndef=o=>{Object.keys(o).forEach(k=>{if(o[k]===undefined)delete o[k];});return o;};
+// GBP rate of one leg of a currency exchange ({} for a GBP leg, or while the exchange's own rate is missing).
+// The exchange is worth the pounds themselves when one side is a GBP account, otherwise the amount out at the
+// exchange's own rate (fx.gbpRate). Each non-GBP leg gets the rate that gives exactly that value, so the exchange
+// itself makes no gain or loss in pounds; the fee leg is in the target currency and takes the incoming leg's rate.
+const fxLegGbp=(fx,leg)=>{
+  const cur=leg==='out'?fx.fromCurrency:fx.toCurrency;
+  if(cur===HOME_CUR)return{};
+  const inGross=r2(+fx.received+(+fx.fee||0));
+  const own=fx.fromCurrency!==HOME_CUR&&fx.toCurrency!==HOME_CUR;
+  const value=fx.fromCurrency===HOME_CUR?+fx.sold:fx.toCurrency===HOME_CUR?inGross:(+fx.gbpRate>0?fx.sold/fx.gbpRate:null);
+  if(!(value>0))return{};
+  if(own&&leg==='out')return{gbpRate:+fx.gbpRate,gbpRateSrc:fx.gbpRateSrc||'hmrc'};
+  return{gbpRate:(leg==='out'?+fx.sold:inGross)/value,gbpRateSrc:'fx'};
+};
+
+// Rate field for a record in another currency: fills itself with the HMRC rate of the date's month (unless typed
+// in by hand), shows where the rate came from and the amount in pounds. onChange(rate, src).
+function GbpRateField({cur,date,amount,rate,src,onChange,label}){
+  const[err,setErr]=useState('');
+  const[busy,setBusy]=useState(false);
+  const month=monthOf(date);
+  const latest=useRef({rate,src});latest.current={rate,src};
+  const fetchHmrc=(force)=>{
+    let live=true;
+    setBusy(true);setErr('');
+    hmrcRate(date,cur).then(x=>{
+      if(!live)return;
+      const c=latest.current;
+      if(force||c.src!=='manual'){if(+c.rate!==x||c.src!=='hmrc')onChange(x,'hmrc');}
+    }).catch(e=>{if(live)setErr(e.message);}).finally(()=>{if(live)setBusy(false);});
+    return()=>{live=false;};
+  };
+  // Automatic HMRC rate whenever the currency or the month changes (a hand-typed rate is left alone)
+  useEffect(()=>{if(!cur||cur===HOME_CUR||src==='manual')return;return fetchHmrc(false);},[cur,month]);
+  if(!cur||cur===HOME_CUR)return null;
+  const gbp=toGbp(amount,cur,rate);
+  return(<div className="gbp-rate">
+    <Fld label={label||tr('GBP Rate (1 £ = ? {0})',cur)}>
+      <input type="number" value={rate==null?'':rate} onChange={e=>onChange(e.target.value,'manual')} className="fi" placeholder="0.0000" min="0" step="any"/>
+      <div className="gbp-src">
+        {busy?<span>{tr('Fetching HMRC rate…')}</span>
+          :err&&src!=='manual'?<span className="fx-warn">{tr('Could not get the HMRC rate: {0}',err)}</span>
+          :src==='manual'?<span>{tr('Entered by hand')}</span>
+          :+rate>0?<span>{tr('HMRC · {0}',monthLabel(month))}</span>:null}
+        {src==='manual'&&!busy&&<button type="button" className="st-link" onClick={()=>fetchHmrc(true)}>{tr('Use HMRC rate')}</button>}
+      </div>
+    </Fld>
+    {+amount>0&&gbp!=null&&<div className="fx-calc gbp-calc">{curFmt(cur,+amount)} ÷ {gbpRateStr(rate)} = <strong>{curFmt(HOME_CUR,gbp)}</strong></div>}
+  </div>);
+}
 
 // Everything that moved between us and a contact, per currency.
 // Signed amounts: positive = the contact owes us more, negative = we owe them more.
@@ -1172,6 +1331,9 @@ function BankAccountModal({bank,onSave,onCancel}){
       <div style={{marginBottom:16}}>
         <Fld label={tr("Opening Balance Date")}><input type="date" value={b.openingBalanceDate||''} onChange={e=>s('openingBalanceDate',e.target.value)} className="fi"/></Fld>
       </div>
+      {(b.currency||HOME_CUR)!==HOME_CUR&&+b.openingBalance!==0&&!!b.openingBalance&&<div style={{marginBottom:16}}>
+        <GbpRateField cur={b.currency} date={b.openingBalanceDate} amount={Math.abs(+b.openingBalance)} rate={b.openingGbpRate} src={b.openingGbpRateSrc} label={tr('Opening Balance GBP Rate (1 £ = ? {0})',b.currency)} onChange={(r,src)=>setB(d=>({...d,openingGbpRate:r,openingGbpRateSrc:src}))}/>
+      </div>}
       <div style={{marginBottom:16}}>
         <label style={{display:'flex',alignItems:'center',gap:8,fontSize:13,cursor:'pointer'}}>
           <input type="checkbox" checked={b.isDefault||false} onChange={e=>s('isDefault',e.target.checked)}/>
@@ -1180,7 +1342,8 @@ function BankAccountModal({bank,onSave,onCancel}){
       </div>
       <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
         <Btn v="bgh bsm" onClick={onCancel}>{tr("Cancel")}</Btn>
-        <Btn v="bp bsm" onClick={()=>onSave({...b,id:b.id||uid(),accountName:toTitleCase(b.accountName),iban:(b.iban||'').trim().toUpperCase(),bic:(b.bic||'').trim().toUpperCase()})}>{tr("Save")}</Btn>
+        <Btn v="bp bsm" onClick={()=>onSave(dropUndef({...b,id:b.id||uid(),accountName:toTitleCase(b.accountName),iban:(b.iban||'').trim().toUpperCase(),bic:(b.bic||'').trim().toUpperCase(),
+          ...gbpFields(+b.openingBalance?b.currency:HOME_CUR,b.openingGbpRate,b.openingGbpRateSrc,'openingGbpRate','openingGbpRateSrc')}))}>{tr("Save")}</Btn>
       </div>
     </div>
   </div>);
@@ -1442,7 +1605,7 @@ function OffBankTxForm({tx:init,account,cats,incomeCats,contacts,invoices,receiv
     // Same currency with a transfer fee: kept as an xpay at rate 1, so the fee gets its own expense row like a cross-currency one
     const sameFee=!xmode&&kind!=='expense'&&+fee>0;
     const xpay=xmode?{id:(init.xpay&&init.xpay.id)||uid(),currency:payCur,amount:r2(+payAmount),rate:+rate,fee:r2(+fee||0),feeCategory:+fee>0?feeCategory:'',feeKind:+fee>0?(feeKind||'fee'):'',total:r2(+t.amount)}:sameFee?{id:(init.xpay&&init.xpay.id)||uid(),currency:accCur,amount:r2(+t.amount),feeKind:feeKind||'fee',rate:1,fee:r2(+fee),feeCategory,total:r2(kind==='out'?+t.amount+(+fee):+t.amount-(+fee))}:null;
-    onSave({...rest,type:kind==='in'?'in':'out',allocations,linkedDoc:null,xpay,description:toSentenceCase(t.description)});
+    onSave(dropUndef({...rest,type:kind==='in'?'in':'out',allocations,linkedDoc:null,xpay,description:toSentenceCase(t.description),...gbpFields(accCur,t.gbpRate,t.gbpRateSrc)}));
   };
 
   const kinds=[['in','Money In','Payment received from a contact'],['out','Money Out','Payment made to a contact'],['expense','Expense','A cost booked to an expense category']];
@@ -1476,6 +1639,9 @@ function OffBankTxForm({tx:init,account,cats,incomeCats,contacts,invoices,receiv
         </Fld>
         <Fld label={kind==='expense'?tr('Expense Category *'):tr("{0} Category (optional)", kind==='in'?tr('Income'):tr('Expense'))}>{catSelect}</Fld>
       </div>
+      {accCur!==HOME_CUR&&<div className="fg g2" style={{marginTop:12}}>
+        <GbpRateField cur={accCur} date={t.date} amount={+t.amount||0} rate={t.gbpRate} src={t.gbpRateSrc} onChange={(r,src)=>setT(d=>({...d,gbpRate:r,gbpRateSrc:src}))}/>
+      </div>}
       {kind!=='expense'&&<div className={xmode?'tx-xpay':''} style={{marginTop:12}}>
         <div className="fg g4">
           <Fld label={tr("Payment Currency")}><select value={t.payCur||accCur} onChange={x=>setPayCur(x.target.value)} className="fi">{Object.keys(CURR).map(k=><option key={k} value={k}>{k}{k===accCur?tr(' (account)'):''}</option>)}</select></Fld>
@@ -1593,6 +1759,10 @@ function OffFxForm({fx:init,banks,cats,accountBalance,onSave,onCancel,onList,dir
       </div>
       {calculated!=null&&<div className="fx-calc">{fromSym}{fmt(+f.sold)} × {fxRateStr(f.rate)}{+f.fee?tr(" − {0}{1} fee", toSym, fmt(+f.fee)):''} = <strong>{toSym}{fmt(calculated)}</strong>
         {mismatch&&<span className="fx-warn"> {tr("· Amount In differs from this — check it against the statement")}</span>}
+      </div>}
+      {/* With a GBP account on either side the pounds are known; between two other currencies the reports need a rate */}
+      {from&&to&&fromCur!==HOME_CUR&&toCur!==HOME_CUR&&<div className="fg g2" style={{marginTop:12}}>
+        <GbpRateField cur={fromCur} date={f.date} amount={+f.sold||0} rate={f.gbpRate} src={f.gbpRateSrc} onChange={(r,src)=>setF(d=>({...d,gbpRate:r,gbpRateSrc:src}))}/>
       </div>}
       <div className="fg g2" style={{marginTop:12}}>
         {+f.fee>0&&<Fld label={tr("Fee Expense Category")}>

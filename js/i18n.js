@@ -394,6 +394,9 @@ const I18N_TR={
   'Could not find the "Product Name" and "Qty" columns. Use "Download Template" to get the expected headers.':'"Ürün Adı" ve "Adet" sütunları bulunamadı. Beklenen başlıklar için "Şablon İndir"i kullanın.',
   'No product name':'Ürün adı yok','Invalid quantity':'Geçersiz adet','{0} items imported':'{0} kalem içe aktarıldı',
   '{0} item(s) read':'{0} kalem okundu','{0} row(s) skipped':'{0} satır atlandı','Row {0}':'Satır {0}','Add {0} item(s)':'{0} kalemi ekle',
+  'GBP Rate (1 £ = ? {0})':'GBP Kuru (1 £ = ? {0})','Opening Balance GBP Rate (1 £ = ? {0})':'Açılış Bakiyesi GBP Kuru (1 £ = ? {0})',
+  'Fetching HMRC rate…':'HMRC kuru alınıyor…','Could not get the HMRC rate: {0}':'HMRC kuru alınamadı: {0}','HMRC has no rate for {0}':'HMRC’de {0} için kur yok',
+  'Entered by hand':'Elle girildi','HMRC · {0}':'HMRC · {0}','Use HMRC rate':'HMRC kurunu kullan','GBP rates filled from HMRC for {0} records':'{0} kayda HMRC GBP kuru dolduruldu',
 };
 
 const tr=(s,...a)=>{
