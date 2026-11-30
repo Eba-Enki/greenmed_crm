@@ -619,6 +619,7 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
     {div:true},
     {sec:tr('Reports')},
     {k:'off_ledger',ico:'calc',lbl:tr('Ledgers Report')},
+    {k:'off_pl',ico:'percent',lbl:tr('Profit and Loss')},
   ];
 
   // Sidebar + page header menu: Dashboard first, then the sections above
@@ -650,7 +651,7 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
   const selectedBank=(co.banks||[]).find(b=>b.id===selectedBankId)||null;
   const bankTxForAccount=selectedBank?bankTx.filter(t=>t.accountId===selectedBank.id):[];
 
-  const titles={off_invoices:tr('Invoices'),off_quotes:tr('Quotations'),off_pos:tr('Purchase Orders'),off_received:tr('Received Invoices'),off_expinv:tr('Expense Invoices'),off_jrn:tr('Vouchers'),off_ledger:tr('Ledgers Report'),off_customers:tr('Contacts'),off_projects:tr('Projects'),off_expenses:tr('Expenses'),off_incomes:tr('Incomes'),off_bank:tr('Bank Accounts'),settings:tr('Settings'),home:tr('Dashboard')};
+  const titles={off_invoices:tr('Invoices'),off_quotes:tr('Quotations'),off_pos:tr('Purchase Orders'),off_received:tr('Received Invoices'),off_expinv:tr('Expense Invoices'),off_jrn:tr('Vouchers'),off_ledger:tr('Ledgers Report'),off_pl:tr('Profit and Loss'),off_customers:tr('Contacts'),off_projects:tr('Projects'),off_expenses:tr('Expenses'),off_incomes:tr('Incomes'),off_bank:tr('Bank Accounts'),settings:tr('Settings'),home:tr('Dashboard')};
 
   dirtyCheckRef.current=null;
   const S=useStableComponents({SimpleDocForm,OffListView});
@@ -661,7 +662,7 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
         <div className="fh-slot"/>
         <React.Fragment key={navSeq}>
         {!['off_preview','off_form','off_custform','off_projform','off_bank_detail','off_banktx_form','off_fx_form','off_cat_detail','off_contact','off_jrnform'].includes(view)&&(()=>{
-          const offTitles={home:tr('Dashboard'),off_invoices:tr('Invoices'),off_quotes:tr('Quotations'),off_pos:tr('Purchase Orders'),off_received:tr('Received Invoices'),off_expinv:tr('Expense Invoices'),off_jrn:tr('Vouchers'),off_ledger:tr('Ledgers Report'),off_customers:tr('Contacts'),off_projects:tr('Projects'),off_expenses:tr('Expenses'),off_incomes:tr('Incomes'),off_bank:tr('Bank Accounts'),settings:tr('Settings')};
+          const offTitles={home:tr('Dashboard'),off_invoices:tr('Invoices'),off_quotes:tr('Quotations'),off_pos:tr('Purchase Orders'),off_received:tr('Received Invoices'),off_expinv:tr('Expense Invoices'),off_jrn:tr('Vouchers'),off_ledger:tr('Ledgers Report'),off_pl:tr('Profit and Loss'),off_customers:tr('Contacts'),off_projects:tr('Projects'),off_expenses:tr('Expenses'),off_incomes:tr('Incomes'),off_bank:tr('Bank Accounts'),settings:tr('Settings')};
           return(<PageHeader sb={NAV} isActive={isNav} onGo={goGuarded} session={session} title={offTitles[view]||''}>
             {view==='off_invoices'&&<Btn v="bp bsm" onClick={()=>{setCur(mkDoc('invoice'));go('off_form');}}><Ico n="plus"/>{tr("New Invoice")}</Btn>}
             {view==='off_quotes'&&<Btn v="bp bsm" onClick={()=>{setCur(mkDoc('quote'));go('off_form');}}><Ico n="plus"/>{tr("New Quotation")}</Btn>}
@@ -688,6 +689,7 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
         {view==='off_expinv'&&<S.OffListView type="received" items={recExpense} expense/>}
         {view==='off_jrn'&&<OffJrnList jrn={jrn} bankTx={bankTx} onEdit={j=>{setCur(j);go('off_jrnform');}} onDelete={handleDelJrn} onDeleteMany={ids=>{deleteDocs('jrn',ids);showToast(tr('{0} deleted',ids.size));}}/>}
         {view==='off_jrnform'&&cur&&<OffJrnForm jrn={cur} contacts={customers} cats={expCats} autoNumber={autoNumber} paid={(allocatedByDoc(bankTx)[docKey('jrn',cur.id)])||0} onSave={handleSaveJrn} onCancel={()=>go('off_jrn')} dirtyRef={dirtyCheckRef}/>}
+        {view==='off_pl'&&<ProfitLossReport co={co} inv={inv} rec={rec} jrn={jrn} bankTx={bankTx} expCats={expCats}/>}
         {view==='off_ledger'&&<LedgersReport co={co} inv={inv} rec={rec} jrn={jrn} bankTx={bankTx} expCats={expCats} incomeCats={incomeCats} onOpening={pl=>{const newCo={...co,plOpening:pl};setCo(newCo);const stored=LS.get(ns+'co')||{};LS.set(ns+'co',{...stored,plOpening:pl});showToast(tr('Saved ✓'));}}/>}
         {view==='off_contact'&&customers.find(c=>c.id===selectedContactId)&&<OffContactStatement contact={customers.find(c=>c.id===selectedContactId)} inv={inv} rec={rec} jrn={jrn} bankTx={bankTx} banks={co.banks||[]} onBack={()=>go('off_customers')} onEdit={c=>{setCur(c);go('off_custform');}}/>}
         {view==='off_customers'&&<OffCustomers customers={customers} inv={inv} rec={rec} jrn={jrn} bankTx={bankTx} banks={co.banks||[]} onOpen={c=>{setSelectedContactId(c.id);go('off_contact');}} onEdit={c=>{setCur(c);go('off_custform');}} onDelete={c=>contactInUse(c,{inv,rec,jrn,bankTx})?uiAlert(tr('"{0}" appears on documents or bank transactions, so it cannot be deleted.',contactName(c))):askGlobalConfirm(tr("Delete \"{0}\"?", c.company||c.contact),{confirmLabel:tr('Delete')}).then(ok=>{if(!ok)return;sCust(customers.filter(x=>x.id!==c.id));showToast(tr('Deleted'));})} onDeleteMany={ids=>{sCust(customers.filter(x=>!ids.has(x.id)));showToast(tr('{0} deleted',ids.size));}}/>}
@@ -1147,7 +1149,7 @@ function CategoryList({cats,direction,entries,onOpen,onEdit,onDelete}){
       <tbody>{groups.map(({main,children})=>(<React.Fragment key={main.id}>
         <tr>
           <td style={{fontWeight:700,color:'var(--g500)',fontFamily:'monospace',fontSize:12}}>{main.code||'—'}</td>
-          <td style={{fontWeight:700,cursor:'pointer'}} onClick={()=>onOpen(main)}>{main.name}{direction==='out'&&main.section==='cos'&&<span className="tx-draft">{tr('Cost of sales')}</span>}</td>
+          <td style={{fontWeight:700,cursor:'pointer'}} onClick={()=>onOpen(main)}>{main.name}{direction==='out'&&main.section==='cos'&&<span className="tx-draft">{tr('Cost of sales')}</span>}{direction==='out'&&main.section==='tax'&&<span className="tx-draft">{tr('Taxation')}</span>}</td>
           <td className="tar" style={{fontWeight:700}}>{fmtTotal(catTotal([main.name,...children.map(c=>c.name)]))}</td>
           <td><div className="aw"><button className="ab" onClick={()=>onOpen(main)}><Ico n="eye"/></button><button className="ab" onClick={()=>onEdit(main)}><Ico n="edit"/></button><button className="ab danger" onClick={()=>onDelete(main.id,children.length>0)}><Ico n="trash"/></button></div></td>
         </tr>
@@ -1174,7 +1176,7 @@ function CategoryModal({cat,cats,onSave,onCancel}){
   const[code,setCode]=useState(cat.code||'');
   const[name,setName]=useState(cat.name||'');
   // Where an expense main category (and its sub-categories) is listed in the Ledgers Report
-  const[section,setSection]=useState(cat.section==='cos'?'cos':'exp');
+  const[section,setSection]=useState(cat.section==='cos'||cat.section==='tax'?cat.section:'exp');
   const mains=cats.filter(x=>!x.parentId&&x.id!==cat.id);
   const label=cat.direction==='in'?tr('Income'):tr('Expense');
   const handleMainSelect=(v)=>{
@@ -1202,7 +1204,7 @@ function CategoryModal({cat,cats,onSave,onCancel}){
           <Fld label={tr("Name")}><input value={name} onChange={e=>setName(e.target.value)} className="fi" autoFocus/></Fld>
         </div>
         {cat.direction!=='in'&&mode==='main'&&<div style={{marginBottom:16}}><Fld label={tr("Ledgers Report section")}>
-          <select value={section} onChange={e=>setSection(e.target.value)} className="fi"><option value="exp">{tr("Expenses")}</option><option value="cos">{tr("Cost of sales")}</option></select>
+          <select value={section} onChange={e=>setSection(e.target.value)} className="fi"><option value="exp">{tr("Expenses")}</option><option value="cos">{tr("Cost of sales")}</option><option value="tax">{tr("Taxation")}</option></select>
         </Fld></div>}
       </>)}
       <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
@@ -1211,7 +1213,7 @@ function CategoryModal({cat,cats,onSave,onCancel}){
           if(!canSave)return;
           const dup=findCaseInsensitiveDup(cats,'name',name,cat.id);
           if(dup&&!(await askDuplicateOk('category',name.trim())))return;
-          onSave(dropUndef({id:cat.id,direction:cat.direction,name:toTitleCase(name),code:code.trim(),parentId:mode==='sub'?parentId:null,section:cat.direction!=='in'&&mode==='main'&&section==='cos'?'cos':undefined}));
+          onSave(dropUndef({id:cat.id,direction:cat.direction,name:toTitleCase(name),code:code.trim(),parentId:mode==='sub'?parentId:null,section:cat.direction!=='in'&&mode==='main'&&section!=='exp'?section:undefined}));
         }}>{tr("Save")}</Btn>
       </div>
     </div>
@@ -1247,7 +1249,7 @@ function CategoryTransactions({categoryBrowse,entries,onBack,onOpen}){
           <td>{e.details||'—'}</td>
           {names.length>1&&<td style={{color:'var(--g600)',fontSize:12}}>{e.account.name}</td>}
           <td className="tar" style={{fontWeight:600}}>{curFmt(e.cur,sign(e))}</td>
-          <td>{e.ref.startsWith('FX')?<span className="fx-hint">{tr("Automatic")}</span>:<div className="aw"><button className="ab" onClick={()=>onOpen(e)} title={tr("Open")} aria-label={tr("Open")}><Ico n="edit"/></button></div>}</td>
+          <td><div className="aw"><button className="ab" onClick={()=>onOpen(e)} title={tr("Open")} aria-label={tr("Open")}><Ico n="edit"/></button></div></td>
         </tr>
       ))}</tbody>
     </table></div>
@@ -2084,12 +2086,12 @@ function OffJrnForm({jrn:init,contacts,cats,autoNumber,paid,onSave,onCancel,dirt
 //   debit voucher, per line                        credit  the line's expense category            JRN
 //   bank expense row (also payment / exchange fee) debit   its expense category                   PAY
 //   bank income row                                credit  its income category                    REC
-//   payment settling a document at another rate    debit (loss) / credit (gain)  Exchange differences   FX
 // Money in / out with a contact only settles what is owed, and currency exchanges and opening balances move money
-// between accounts: none of them is income or expense.
+// between accounts: none of them is income or expense. Exchange differences are not worked out automatically; they
+// are booked by hand (a bank expense row or the exchange-difference fee of a payment).
 // Entry: {id, date, ref, details, account:{key, section:'inc'|'cos'|'exp', name}, gbp (+ debit / − credit; null when a
 // rate is missing), cur, amount (same sign, in the record's currency), src:{type, id}}
-const LEDGER_SECTIONS=[['inc','Income'],['cos','Cost of sales'],['exp','Expenses']];
+const LEDGER_SECTIONS=[['inc','Income'],['cos','Cost of sales'],['exp','Expenses'],['tax','Taxation']];
 // A direct row (expense / income) of the bank, as the bank form saves it; older rows without a kind count as one
 // when they carry a category and settle nothing for a contact
 const txKindOf=t=>t.kind||(t.category&&!t.linkedDoc&&!t.contactId&&!(t.allocations&&t.allocations.length)?(t.type==='out'?'expense':'income'):(t.type||'in'));
@@ -2098,10 +2100,9 @@ const ledgerEntries=({inv,rec,jrn,bankTx,banks,expCats,pfx={}})=>{
   // Reference as on the report: type code + number, without our own number prefix (INV-000123 → SIN 000123)
   const refOf=(code,num,own)=>{let n=(num||'').trim();if(own&&n.toUpperCase().startsWith(own.toUpperCase()+'-'))n=n.slice(own.length+1);return n.toUpperCase().startsWith(code)?n:(code+' '+n).trim();};
   const byName={};(expCats||[]).forEach(c=>{byName[c.name]=c;});
-  const sectionOf=name=>{const c=byName[name];if(!c)return'exp';const m=c.parentId?(expCats.find(x=>x.id===c.parentId)||c):c;return (c.section||m.section)==='cos'?'cos':'exp';};
+  const sectionOf=name=>{const c=byName[name];if(!c)return'exp';const m=c.parentId?(expCats.find(x=>x.id===c.parentId)||c):c;const sec=c.section||m.section;return sec==='cos'||sec==='tax'?sec:'exp';};
   const expAcc=name=>{const sec=sectionOf(name);return{key:sec+':'+name,section:sec,name};};
   const incAcc=name=>({key:'inc:'+name,section:'inc',name});
-  const fxName=((expCats||[]).find(c=>/exchange/i.test(c.name||''))||(expCats||[]).find(c=>/kur\s*fark|\bfx\b/i.test(c.name||''))||{}).name||'Exchange differences';
   const push=(e,amount,cur,rate)=>{const g=toGbp(Math.abs(amount),cur,rate);out.push({...e,cur,amount:r2(amount),gbp:g==null?null:(amount<0?-g:g)});};
   const up=s=>(s||'').toUpperCase();
   inv.filter(d=>d.status!=='draft'&&d.status!=='cancelled').forEach(d=>{
@@ -2128,32 +2129,6 @@ const ledgerEntries=({inv,rec,jrn,bankTx,banks,expCats,pfx={}})=>{
     const details=t.description||t.contactName||t.category||'';
     if(k==='expense')push({id:'tx'+t.id,date:t.date||'',ref:('PAY '+(t.reference||'')).trim(),details,account:expAcc(t.category||'Uncategorised'),src:{type:'tx',id:t.id}},+t.amount||0,cur,t.gbpRate);
     else push({id:'tx'+t.id,date:t.date||'',ref:('REC '+(t.reference||'')).trim(),details,account:incAcc(t.category||'Uncategorised'),src:{type:'tx',id:t.id}},-(+t.amount||0),cur,t.gbpRate);
-  });
-  // Exchange differences of payments: what the settled part of a document is worth in pounds at the document's rate,
-  // against what the payment for it is worth at the payment's rate
-  const docs={};inv.forEach(d=>{docs['invoice:'+d.id]=d;});rec.forEach(d=>{docs['received:'+d.id]=d;});(jrn||[]).forEach(d=>{docs['jrn:'+d.id]=d;});
-  bankTx.forEach(t=>{
-    if(t.fx||t.xpayLeg==='fee')return;
-    const k=txKindOf(t);if(k!=='in'&&k!=='out')return;
-    const accCur=accCurOf(t.accountId,banks);
-    const cross=t.xpay&&t.xpay.currency!==accCur;
-    txAllocs(t).forEach((a,n)=>{
-      const d=docs[a.type+':'+a.id];if(!d)return;
-      const A=+a.amount||0;if(!A)return;
-      const dCur=d.currency||HOME_CUR;
-      const docPart=dCur===HOME_CUR?A:(+d.gbpRate>0?A/d.gbpRate:null);
-      let payPart;
-      if(cross){const leg=accCur===HOME_CUR?+t.amount:(+t.gbpRate>0?t.amount/t.gbpRate:null);payPart=leg==null||!(+t.xpay.amount>0)?null:A*leg/t.xpay.amount;}
-      else payPart=accCur===HOME_CUR?A:(+t.gbpRate>0?A/t.gbpRate:null);
-      const party=a.type==='invoice'?((d.client&&d.client.name)||''):a.type==='jrn'?(d.contactName||''):(d.supplier||'');
-      const base={id:'fx'+t.id+'_'+n,date:t.date||'',ref:'FX '+(d.number||''),details:'Exchange difference · '+up(party),account:expAcc(fxName),src:{type:'tx',id:t.id}};
-      if(docPart==null||payPart==null){if(dCur!==HOME_CUR||accCur!==HOME_CUR)out.push({...base,cur:HOME_CUR,amount:0,gbp:null});return;}
-      // Receivables (sales invoices, debit vouchers) lose when less comes in; payables lose when more goes out
-      const receivable=a.type==='invoice'||(a.type==='jrn'&&d.kind==='debit');
-      const loss=r2(receivable?docPart-payPart:payPart-docPart);
-      if(Math.abs(loss)<0.005)return;
-      out.push({...base,cur:HOME_CUR,amount:loss,gbp:loss});
-    });
   });
   return out;
 };
@@ -2189,7 +2164,7 @@ function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
     const a=accounts[e.account.key]||(accounts[e.account.key]={...e.account,bf:0,rows:[]});
     if(e.date<from)a.bf=r2(a.bf+e.gbp);else a.rows.push(e);
   });
-  const secOrder={inc:0,cos:1,exp:2};
+  const secOrder={inc:0,cos:1,exp:2,tax:3};
   const list=Object.values(accounts).filter(a=>a.rows.length||Math.abs(a.bf)>0.005)
     .sort((a,b)=>secOrder[a.section]-secOrder[b.section]||a.name.localeCompare(b.name));
   list.forEach(a=>{a.rows.sort((x,y)=>natCmp(x.date,y.date)||natCmp(x.ref,y.ref));let run=a.bf;a.rows.forEach(r=>{run=r2(run+r.gbp);r.bal=run;});a.close=run;});
@@ -2260,6 +2235,87 @@ function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
           <tr className="lr-close"><td>{shortD(to)}</td><td/><td>Balance before year end transfers to this account</td><td/><td/><td className="tar"><span className="lr-total">{num(plBf)}</span></td></tr>
           <tr className="lr-close"><td>{shortD(to)}</td><td/><td style={{fontWeight:600}}>Total</td><td/><td/><td className="tar"><span className="lr-total">{num(total)}</span></td></tr>
         </tbody>
+      </table>
+    </div>
+  </div>);
+}
+
+// Profit and Loss Account for a UK financial year, with the year before alongside, laid out like the accountant's
+// statement: one line per ledger account in whole pounds (credit positive, debit in brackets); section and net totals
+// are added up from the rounded lines so every column casts. Same entries as the Ledgers Report.
+const MONTHS_EN=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const longD=d=>{const[y,m,dd]=(d||'').split('-').map(Number);return y?`${dd} ${MONTHS_EN[m-1]} ${y}`:'';};
+const roundGbp=v=>{const r=Math.sign(v)*Math.round(Math.abs(v));return r||0;};
+function ProfitLossReport({co,inv,rec,jrn,bankTx,expCats}){
+  const banks=co.banks||[];
+  const entries=ledgerEntries({inv,rec,jrn,bankTx,banks,expCats,pfx:{inv:co.invPfx,jrn:co.jrnPfx}});
+  const thisFy=fyStartOf(td());
+  const firstFy=entries.reduce((m,e)=>e.date&&fyStartOf(e.date)<m?fyStartOf(e.date):m,thisFy);
+  const years=[];for(let y=+thisFy.slice(0,4);y>=+firstFy.slice(0,4);y--)years.push(`${y}-03-01`);
+  const[fy,setFyS]=useState(()=>{try{const v=localStorage.getItem('off_pl_fy');return v&&/^\d{4}-03-01$/.test(v)?v:thisFy;}catch{return thisFy;}});
+  const setFy=v=>{setFyS(v);try{localStorage.setItem('off_pl_fy',v);}catch{}};
+  const prevFy=`${+fy.slice(0,4)-1}-03-01`;
+  const periods=[fy,prevFy].map(start=>({start,end:fyEndOf(start),yr:fyEndOf(start).slice(0,4)}));
+  const missing=entries.filter(e=>e.gbp==null&&e.date>=fy&&e.date<=periods[0].end);
+  // Per section and account: the amount of each year (income positive, costs negative), rounded to whole pounds
+  const acc={};
+  entries.forEach(e=>{
+    if(e.gbp==null||!e.date)return;
+    const i=periods.findIndex(p=>e.date>=p.start&&e.date<=p.end);if(i<0)return;
+    const sec=acc[e.account.section]||(acc[e.account.section]={});
+    const a=sec[e.account.name]||(sec[e.account.name]=[0,0]);
+    a[i]-=e.gbp;
+  });
+  const sections=LEDGER_SECTIONS.map(([k,label])=>{
+    const rows=Object.entries(acc[k]||{}).map(([name,v])=>({name,v:v.map(roundGbp)})).filter(r=>r.v[0]||r.v[1])
+      .sort((a,b)=>a.name.localeCompare(b.name));
+    return{k,label,rows,tot:[0,1].map(i=>rows.reduce((s,r)=>s+r.v[i],0))};
+  }).filter(s=>s.rows.length);
+  const totOf=k=>(sections.find(s=>s.k===k)||{tot:[0,0]}).tot;
+  const gross=[0,1].map(i=>totOf('inc')[i]+totOf('cos')[i]);
+  const net=[0,1].map(i=>sections.reduce((s,x)=>s+x.tot[i],0));
+  const n=v=>!v?'-':v<0?`(${Math.abs(v).toLocaleString('en-GB')})`:v.toLocaleString('en-GB');
+  const exportRows=()=>{
+    const rows=[['','',`${periods[0].yr} £`,`${periods[1].yr} £`]];
+    sections.forEach(s=>{
+      s.rows.forEach((r,j)=>rows.push([j?'':s.label,r.name,r.v[0],r.v[1]]));
+      rows.push([`Total ${s.label.toLowerCase()}`,'',s.tot[0],s.tot[1]]);
+      if(s.k==='cos')rows.push(['Gross profit','',gross[0],gross[1]]);
+    });
+    rows.push(['Net (loss)/profit','',net[0],net[1]]);
+    exportExcel(rows,`profit-and-loss-${periods[0].end}`);
+  };
+  return(<div className="content">
+    <div className="tcard lr-tools no-print">
+      <div className="lr-tools-row">
+        <Fld label={tr("Financial year")}><select className="fi" value={fy} onChange={e=>setFy(e.target.value)}>
+          {years.map(y=><option key={y} value={y}>{shortD(y)} – {shortD(fyEndOf(y))}</option>)}
+        </select></Fld>
+        <span className="fx-hint pl-hint">{tr("Compared with the financial year before. Whole pounds; costs in brackets.")}</span>
+        <div style={{flex:1}}/>
+        <Btn v="bex bsm" onClick={exportRows}><Ico n="export"/>{tr("Excel")}</Btn>
+        <Btn v="bgh bsm" onClick={()=>window.print()}><Ico n="print"/>{tr("Print / PDF")}</Btn>
+      </div>
+      {missing.length>0&&<div className="lr-warn"><Ico n="warn"/> {tr('{0} record(s) in this financial year have no GBP rate yet and are left out: {1}',missing.length,[...new Set(missing.map(e=>e.ref))].slice(0,8).join(', ')+(missing.length>8?'…':''))}</div>}
+    </div>
+    <div className="lr-sheet pl-sheet">
+      <div className="lr-head"><div className="lr-co">{(co.name||'Green Med Ltd').toUpperCase()}</div><div>Profit And Loss Account</div><div>For the year ended {longD(periods[0].end)}</div></div>
+      <table className="pl-tbl">
+        <colgroup><col className="pl-c-sec"/><col/><col className="pl-c-n"/><col className="pl-c-n"/><col className="pl-c-gap"/><col className="pl-c-n"/><col className="pl-c-n"/></colgroup>
+        <thead><tr><th/><th/><th/><th className="tar">{periods[0].yr}<br/>£</th><th/><th/><th className="tar">{periods[1].yr}<br/>£</th></tr></thead>
+        {sections.length===0&&<tbody><tr><td colSpan={7}><div className="empty"><div className="empty-t">{tr("Nothing booked in this period")}</div></div></td></tr></tbody>}
+        {sections.map(s=><tbody key={s.k} className="pl-sec">
+          {s.rows.map((r,j)=>{const last=j===s.rows.length-1;return(<tr key={r.name}>
+            <td>{j?'':s.label}</td><td>{r.name}</td>
+            <td className={'tar'+(last?' pl-u':'')}>{n(r.v[0])}</td><td/><td/>
+            <td className={'tar'+(last?' pl-u':'')}>{n(r.v[1])}</td><td/>
+          </tr>);})}
+          <tr className="pl-tot"><td/><td/><td/><td className={'tar'+(s.k==='cos'?' pl-u':'')}>{n(s.tot[0])}</td><td/><td/><td className={'tar'+(s.k==='cos'?' pl-u':'')}>{n(s.tot[1])}</td></tr>
+          {s.k==='cos'&&<tr><td/><td/><td/><td className="tar">{n(gross[0])}</td><td/><td/><td className="tar">{n(gross[1])}</td></tr>}
+        </tbody>)}
+        {sections.length>0&&<tbody><tr className="pl-net">
+          <td colSpan={2}>Net (loss)/profit</td><td/><td className="tar"><span className="pl-dbl">{n(net[0])}</span></td><td/><td/><td className="tar"><span className="pl-dbl">{n(net[1])}</span></td>
+        </tr></tbody>}
       </table>
     </div>
   </div>);

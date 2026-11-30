@@ -453,6 +453,18 @@ table.ie tbody tr.ie-drop-after td{box-shadow:inset 0 -2px 0 var(--gm-400)}
 .lr-total{display:inline-block;min-width:88px;padding:1px 0 2px;border-top:1px solid #111;border-bottom:3px double #111}
 .lr-neg{color:#d0021b}
 .lr-det{max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Profit and Loss Account (Official) — same sheet as the Ledgers Report */
+.pl-hint{align-self:center;margin:0 0 8px}
+.pl-sheet{max-width:860px;font-family:Arial,Helvetica,sans-serif;font-size:12.5px}
+.pl-tbl{width:100%;border-collapse:collapse;min-width:620px;font-variant-numeric:tabular-nums}
+.pl-c-sec{width:17%}.pl-c-n{width:12%}.pl-c-gap{width:4%}
+.pl-tbl th{font-weight:400;padding:0 6px 10px;vertical-align:bottom;line-height:1.35}
+.pl-tbl th.tar,.pl-tbl td.tar{text-align:right}
+.pl-tbl td{padding:1px 6px;line-height:1.45;white-space:nowrap}
+.pl-sec tr:first-child td{padding-top:16px}
+.pl-u{border-bottom:1px solid #111}
+.pl-net td{padding-top:24px}
+.pl-dbl{display:inline-block;min-width:72px;padding:1px 0 2px;border-top:1px solid #111;border-bottom:3px double #111}
 @media (max-width:720px){.lr-sheet{padding:16px}}
 @media print{
   body:has(.lr-sheet) .topbar,body:has(.lr-sheet) .lr-tools{display:none!important}

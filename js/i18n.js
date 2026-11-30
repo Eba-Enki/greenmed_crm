@@ -412,7 +412,7 @@ const I18N_TR={
   'Payments are allocated to this voucher, so its type stays.':'Bu dekonta ödeme bağlı olduğu için türü değiştirilemez.',
   '{0} has been paid against this voucher.':'Bu dekonta {0} ödendi.','e.g. Director salary for March':'örn. Mart ayı müdür maaşı',
   "{0} has been paid against it. The payment stays in the bank account and on the contact's statement, no longer tied to this voucher.":'Buna {0} ödeme bağlı. Ödeme banka hesabında ve cari ekstresinde kalır, artık bu dekonta bağlı olmaz.',
-  'Reports':'Raporlar','Ledgers Report':'Ledgers Report','Cost of sales':'Satışların Maliyeti','Ledgers Report section':'Ledgers Report bölümü',
+  'Reports':'Raporlar','Profit and Loss':'Kâr ve Zarar','Taxation':'Vergi','Compared with the financial year before. Whole pounds; costs in brackets.':'Bir önceki mali yılla karşılaştırmalı. Tam sterlin; giderler parantez içinde.','Ledgers Report':'Ledgers Report','Cost of sales':'Satışların Maliyeti','Ledgers Report section':'Ledgers Report bölümü',
   'Financial year':'Mali yıl','Custom dates':'Özel tarih aralığı','Excel':'Excel','Print / PDF':'Yazdır / PDF',
   'Profit and loss brought forward from before this system':'Sistem öncesinden devreden kâr/zarar','Amount (£)':'Tutar (£)','As of':'Tarih',
   'A loss is entered as a negative amount, as on the report. Records dated before this date are left out of the brought-forward figure.':'Zarar, rapordaki gibi eksi girilir. Bu tarihten önceki kayıtlar devir tutarına katılmaz.',
