@@ -427,7 +427,7 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
           </div>}
         </div>
         <div className="fc"><div className="fct">{isRec||isPO?tr('Vendor / Supplier'):tr('Bill To')}</div>
-          {(()=>{const pickList=customers.filter(c=>{const t=c.type||'customer';return(isRec||isPO)?(t==='supplier'||t==='both'):(t==='customer'||t==='both');});return pickList.length>0&&<div style={{marginBottom:12}}>
+          {(()=>{const pickList=customers.filter(c=>{const t=c.type||'customer';return isRec?(t==='supplier'||t==='both'||t==='expense'):isPO?(t==='supplier'||t==='both'):(t==='customer'||t==='both');});return pickList.length>0&&<div style={{marginBottom:12}}>
             <select className="fi" style={{maxWidth:320}} onChange={e=>{const c=pickList.find(x=>x.id===e.target.value);if(c){if(isRec||isPO){set('supplier',c.company||c.name);set('supplierAddress',c.address||'');}else{set('client.name',c.company||c.name);set('client.email',c.email||'');set('client.address',c.address||'');}}}}>
               <option value="">{tr("— Quick fill from {0} —", isRec||isPO?tr('Suppliers'):tr('Customers'))}</option>
               {pickList.map(c=><option key={c.id} value={c.id}>{c.company?`${c.company} (${c.contact||''})`:c.contact||''}</option>)}
@@ -772,8 +772,9 @@ const contactLedger=(c,{inv,rec,bankTx,banks})=>{
     .filter(x=>x.outstanding>0.005).sort((a,b)=>(a.d.dueDate||a.d.date||'')<(b.d.dueDate||b.d.date||'')?-1:1);
   return{entries,byCur,open};
 };
-// Trading contacts carry a balance; employees, owners and expense payees just show what was paid / received
-const isTrading=c=>['customer','supplier','both'].includes(c.type||'customer');
+// Trading contacts carry a balance; employees, owners and expense payees just show what was paid / received,
+// unless invoices are made out to or received from them (e.g. an expense payee's bills), which then carry one too
+const isTrading=(c,byCur)=>['customer','supplier','both'].includes(c.type||'customer')||(!!byCur&&Object.values(byCur).some(s=>s.invoiced||s.billed));
 // What the contact owes us (receivable) and what we owe them (payable), per currency
 const contactPositions=(c,byCur)=>{
   const t=c.type||'customer';const R={},P={};
@@ -791,7 +792,7 @@ function OffContactStatement({contact:c,inv,rec,bankTx,banks,onBack,onEdit}){
   const curs=Object.keys(byCur);
   const[cur,setCur]=useState(curs[0]||'GBP');
   const s=byCur[cur]||{invoiced:0,billed:0,received:0,paid:0,balance:0};
-  const trading=isTrading(c);
+  const trading=isTrading(c,byCur);
   let running=0;
   const rows=entries.filter(e=>e.cur===cur).map(e=>{running=r2(running+e.amount);return{...e,balance:running};});
   const{sort:oSort,onSort:onOSort}=useSort();
@@ -879,7 +880,7 @@ function OffCustomers({customers,inv,rec,bankTx,banks,onOpen,onEdit,onDelete,onD
   // Receivable / payable per currency for trading contacts; paid / received totals for the rest
   const pos=c=>{
     const{byCur}=contactLedger(c,{inv,rec,bankTx,banks});
-    if(isTrading(c)){const{R,P}=contactPositions(c,byCur);return{a:curList(R),b:curList(P)};}
+    if(isTrading(c,byCur)){const{R,P}=contactPositions(c,byCur);return{a:curList(R),b:curList(P)};}
     return{a:curList(Object.fromEntries(Object.entries(byCur).map(([k,s])=>[k,s.received]))),b:curList(Object.fromEntries(Object.entries(byCur).map(([k,s])=>[k,s.paid]))),plain:true};
   };
   const cell=(list,cls,prefix)=>list.length?list.map(([cur,v])=><div key={cur} className={cls}>{prefix}{curFmt(cur,v)}</div>):<span style={{color:'var(--g300)'}}>—</span>;
