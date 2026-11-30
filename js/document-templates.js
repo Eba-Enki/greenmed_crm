@@ -1226,10 +1226,12 @@ const discLabel=t=>typeof t.discRate==='number'&&t.discRate>0?tr("Discount ({0}%
 // reorder: a grip at the start of each line moves it, by dragging or with Alt+↑ / Alt+↓
 // split (with match): a line may be split across several customer items by quantity (sqSplit: [{key, qty}], sqKey the
 // first of them), e.g. a supplier's 2 microscopes for customer items #24 and #7; a transfer turns it into one line each.
-function ItemsEditor({items,setItems,currency,readOnly,match,totals,vat,disc,brand,multi,charge,reorder,split}){
+// expense: {groups:[{label?, names:[category name]}]} — an expense invoice: the Item column becomes the line's
+// expense category (it.category, an expense category name), picked from the Expenses list
+function ItemsEditor({items,setItems,currency,readOnly,match,totals,vat,disc,brand,multi,charge,reorder,split,expense}){
   const sym=CURR[currency]||'£';
   const si=(id,f,v)=>setItems(items.map(i=>i.id===id?{...i,[f]:v}:i));
-  const addL=()=>setItems([...items,{id:uid(),item:'',desc:'',qty:'1',unit:'',price:''}]);
+  const addL=()=>setItems([...items,{id:uid(),item:'',desc:'',qty:'1',unit:'',price:'',...(expense?{category:''}:{})}]);
   const rmL=id=>setItems(items.filter(i=>i.id!==id));
   const total=dt(items);
   // The optional columns (Brand, Disc. %, VAT %) take their width from the description
@@ -1241,6 +1243,8 @@ function ItemsEditor({items,setItems,currency,readOnly,match,totals,vat,disc,bra
       ['Qty','7%'],['Unit','7%'],['Unit Price','11%'],...rates,['Total','10%'],['','4%']]
     :mcol
     ?[['Item','11%'],['Description',Math.max(22-opt,12)+'%'],[mHead,'20%'],['Qty','7%'],['Unit','7%'],['Unit Price','11%'],...rates,['Total','10%'],['','4%']]
+    :expense
+    ?[['Expense','24%'],['Description',(18-opt)+'%'],['Qty','8%'],['Unit','9%'],['Unit Price','12%'],...rates,['Total','11%'],['','4%']]
     :[['Item','13%'],['Description',(27-opt)+'%'],['Qty','8%'],['Unit','9%'],['Unit Price','12%'],...rates,['Total','11%'],['','4%']];
   // Line moving: the line being dragged, and the line it would land before / after
   const canMove=reorder&&!readOnly&&items.length>1;
@@ -1298,7 +1302,14 @@ function ItemsEditor({items,setItems,currency,readOnly,match,totals,vat,disc,bra
               onDragEnd={()=>{setDrag(null);setOver(null);}} onKeyDown={e=>gripKey(e,it)}>
               <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><circle cx="3" cy="3" r="1.3"/><circle cx="7" cy="3" r="1.3"/><circle cx="3" cy="8" r="1.3"/><circle cx="7" cy="8" r="1.3"/><circle cx="3" cy="13" r="1.3"/><circle cx="7" cy="13" r="1.3"/></svg>
             </button></td>}
-          <td><input value={it.item||''} onChange={e=>si(it.id,'item',e.target.value)} placeholder={tr("Product...")} readOnly={readOnly}/></td>
+          <td>{expense
+            ?<select className="ie-exp" value={it.category||''} onChange={e=>si(it.id,'category',e.target.value)} disabled={readOnly} aria-label={tr("Expense")} title={it.category||''}
+              style={{width:'100%',color:it.category?'var(--g800)':'var(--g400)'}}>
+              <option value="">{tr("— Select expense —")}</option>
+              {expense.groups.map((g,gi)=>g.label?<optgroup key={gi} label={g.label}>{g.names.map(n=><option key={n} value={n}>{n}</option>)}</optgroup>:g.names.map(n=><option key={n} value={n}>{n}</option>))}
+              {it.category&&!expense.groups.some(g=>g.names.includes(it.category))&&<option value={it.category}>{tr("{0} (deleted)",it.category)}</option>}
+            </select>
+            :<input value={it.item||''} onChange={e=>si(it.id,'item',e.target.value)} placeholder={tr("Product...")} readOnly={readOnly}/>}</td>
           <td>{multi
             ?<LineText value={it.desc||''} onChange={e=>setDesc(it,e.target.value)} placeholder={tr("Description...")} readOnly={readOnly}/>
             :<input value={it.desc||''} onChange={e=>setDesc(it,e.target.value)} placeholder={tr("Description...")} readOnly={readOnly}/>}</td>

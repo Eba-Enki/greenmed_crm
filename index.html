@@ -313,6 +313,10 @@ table.ie td .lt-text{display:block;font-family:inherit;line-height:1.35;resize:n
 table.ie td input:hover,table.ie td .lt-text:hover{border-color:var(--g200);background:rgba(255,255,255,.6)}
 table.ie td input:focus,table.ie td .lt-text:focus{border-color:var(--gm-400)!important;background:var(--white)!important;box-shadow:0 0 0 2px rgba(97,154,48,.1)!important;outline:none!important}
 table.ie td input[readonly],table.ie td .lt-text[readonly]{background:transparent;color:var(--g500)}
+/* Expense invoice / voucher lines: the expense picker sits in the row like the inputs */
+table.ie td select.ie-exp{border:1.5px solid var(--g200);border-radius:6px;padding:6px 8px;width:100%;background:rgba(255,255,255,.6);font-size:13px;transition:background .15s,border-color .15s,box-shadow .15s}
+table.ie td select.ie-exp:hover{border-color:var(--g300)}
+table.ie td select.ie-exp:focus-visible{border-color:var(--gm-400);background:var(--white);box-shadow:0 0 0 2px rgba(97,154,48,.1);outline:none}
 .lt{text-align:right;font-weight:600;color:var(--dk);padding-right:10px!important;font-size:13px}
 .tip-wrap{position:relative;display:inline-flex;align-items:center}
 .tip-wrap .tip-box{visibility:hidden;opacity:0;position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);background:#1e293b;color:#f1f5f9;font-size:11.5px;font-weight:400;white-space:normal;max-width:260px;min-width:120px;padding:7px 10px;border-radius:7px;box-shadow:0 4px 16px rgba(0,0,0,.22);pointer-events:none;z-index:9999;line-height:1.4;transition:opacity .15s,visibility .15s}
@@ -429,8 +433,35 @@ table.ie tbody tr.ie-drop-after td{box-shadow:inset 0 -2px 0 var(--gm-400)}
 .gbp-src .st-link{padding:2px 6px;font-size:11.5px}
 .gbp-calc{margin-top:8px}
 .st-link:focus-visible{outline:none;box-shadow:0 0 0 2px var(--gm-400)}
+/* ── Ledgers Report ── the sheet mirrors the accountant's printed report: black on white, serif, ruled totals */
+.lr-tools{padding:14px 16px;margin-bottom:16px;display:flex;flex-direction:column;gap:12px}
+.lr-tools-row{display:flex;align-items:flex-end;flex-wrap:wrap;gap:10px 12px}
+.lr-tools-row .fld{min-width:150px;margin:0}
+.lr-opening{padding-top:12px;border-top:1px solid var(--g100)}
+.lr-op-t{flex-basis:100%;font-size:12px;font-weight:600;color:var(--g600)}
+.lr-opening .fx-hint{flex-basis:100%}
+.lr-warn{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:8px;background:var(--amberl);color:var(--amber);font-size:12.5px;border:1px solid rgba(176,90,16,.2)}
+.lr-sheet{background:#fff;border:1px solid var(--g200);border-radius:10px;box-shadow:0 1px 2px rgba(26,42,10,.04),0 8px 24px rgba(26,42,10,.06);padding:28px 32px;font-family:'Times New Roman',Times,serif;color:#111;font-size:13px;overflow-x:auto}
+.lr-head{margin-bottom:18px;line-height:1.45;font-size:14px}
+.lr-co{font-weight:400;letter-spacing:.01em}
+.lr-tbl{width:100%;border-collapse:collapse;min-width:640px}
+.lr-tbl th{font-weight:400;text-align:left;padding:6px 6px 4px;border-bottom:1.5px solid #111;white-space:nowrap}
+.lr-tbl th.tar,.lr-tbl td.tar{text-align:right}
+.lr-tbl td{padding:2px 6px;vertical-align:top;font-variant-numeric:tabular-nums}
+.lr-acc-h td{padding-top:12px}
+.lr-close td{padding-top:12px;padding-bottom:6px}
+.lr-total{display:inline-block;min-width:88px;padding:1px 0 2px;border-top:1px solid #111;border-bottom:3px double #111}
+.lr-neg{color:#d0021b}
+.lr-det{max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:720px){.lr-sheet{padding:16px}}
+@media print{
+  body:has(.lr-sheet) .topbar,body:has(.lr-sheet) .lr-tools{display:none!important}
+  .lr-sheet{border:none;box-shadow:none;border-radius:0;padding:12mm 12mm;overflow:visible}
+  .lr-acc{break-inside:avoid-page}
+  .lr-det{white-space:normal}
+}
 /* BANK TRANSACTION KIND (Official) */
-.tx-kinds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.tx-kinds{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px;margin-bottom:16px}
 .tx-kind{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;background:#fff;border:1.5px solid var(--g200);border-radius:10px;padding:12px 14px;cursor:pointer;transition:border-color .15s,box-shadow .15s,background .15s,transform .15s}
 .tx-kind:hover{border-color:var(--g300);box-shadow:0 4px 14px rgba(26,42,10,.06)}
 .tx-kind:active{transform:scale(.99)}
@@ -443,7 +474,10 @@ table.ie tbody tr.ie-drop-after td{box-shadow:inset 0 -2px 0 var(--gm-400)}
 .tx-kind.tx-out.active .tx-kind-l{color:var(--red)}
 .tx-kind.tx-expense.active{border-color:var(--amber);background:var(--amberl);box-shadow:0 0 0 3px rgba(176,90,16,.1)}
 .tx-kind.tx-expense.active .tx-kind-l{color:var(--amber)}
-@media (max-width:720px){.tx-kinds{grid-template-columns:1fr}}
+.tx-kind.tx-income.active{border-color:#2f78aa;background:var(--bluel);box-shadow:0 0 0 3px rgba(47,120,170,.1)}
+.tx-kind.tx-income.active .tx-kind-l{color:#2f78aa}
+.tx-kind:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(97,154,48,.35)}
+@media (max-width:720px){.tx-kinds{grid-auto-flow:row;grid-template-columns:1fr}}
 /* NUMBERING SWITCH (Official settings) */
 .num-switch{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;margin-bottom:14px;background:#fff;border:1px solid var(--g200);border-radius:10px;cursor:pointer}
 .num-switch input{position:absolute;opacity:0;width:1px;height:1px}
@@ -488,6 +522,8 @@ table.ie tbody tr.ie-drop-after td{box-shadow:inset 0 -2px 0 var(--gm-400)}
 .ct-k-in{background:var(--bluel);color:#2f78aa}
 .ct-k-out{background:var(--redl);color:var(--red)}
 .ct-k-virman{background:var(--purplel);color:var(--purple)}
+.ct-k-jcredit{background:var(--purplel);color:var(--purple)}
+.ct-k-jdebit{background:var(--bluel);color:#2f78aa}
 /* D / C after a balance (debit: they owe us · credit: we owe them) */
 .ct-bal-tag{margin-left:4px;font-size:.72em;font-weight:700;letter-spacing:.02em;opacity:.75}
 .ct-card-n{margin-top:4px;font-size:11.5px;color:var(--g500)}
