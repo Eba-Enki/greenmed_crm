@@ -3883,8 +3883,10 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
     const{sort,onSort}=useSort('company','asc');
     const {pg,ps,setPg,setPs}=usePagination(q+JSON.stringify(sort));
     const typeLabel=obTypeLabel;
-    const f=sortRows(customers.filter(c=>[c.contact,c.company,c.email].some(x=>(x||'').toLowerCase().includes(q.toLowerCase()))),sort,
-      {company:c=>c.company||c.contact,contact:c=>c.contact,email:c=>c.email,phone:c=>c.phone,type:typeLabel});
+    // Contact person, email and phone live on the statement page, but search still finds them
+    const ql=q.toLowerCase(),qd=q.replace(/\D/g,'');
+    const f=sortRows(customers.filter(c=>[c.contact,c.company,c.email,c.phone].some(x=>(x||'').toLowerCase().includes(ql))||(qd.length>=3&&(c.phone||'').replace(/\D/g,'').includes(qd))),sort,
+      {company:c=>c.company||c.contact,type:typeLabel});
     // Debit, credit and balance per currency, the same for every contact (see obContactLedger)
     const pos=c=>{
       const{byCur}=obContactLedger(c,ledgerData);
@@ -3927,9 +3929,6 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
           <thead><tr>
             <SelTh bulk={bulk}/>
             <SortTh k="company" sort={sort} onSort={onSort} className="fit-grow">{tr("Company")}</SortTh>
-            <SortTh k="contact" sort={sort} onSort={onSort}>{tr("Contact")}</SortTh>
-            <SortTh k="email" sort={sort} onSort={onSort}>{tr("Email")}</SortTh>
-            <SortTh k="phone" sort={sort} onSort={onSort}>{tr("Phone")}</SortTh>
             <SortTh k="type" sort={sort} onSort={onSort}>{tr("Type")}</SortTh>
             <th className="tar">{tr("Debit")}</th><th className="tar">{tr("Credit")}</th><th className="tar">{tr("Balance")}</th>
             <th>{tr("Actions")}</th>
@@ -3937,9 +3936,6 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
           <tbody>{f.slice((pg-1)*ps,pg*ps).map(c=>{const p=pos(c);return(<tr key={c.id} className={'ct-row'+(bulk.has(c.id)?' is-sel':'')} onClick={()=>openStatement(c)}>
             <SelTd bulk={bulk} id={c.id}/>
             <td className="fit-grow" style={{fontWeight:500}}>{c.company||'—'}</td>
-            <td><span className="fit-cut fc-name" title={c.contact||undefined}>{c.contact||'—'}</span></td>
-            <td onClick={e=>e.stopPropagation()}>{c.email?<a href={`mailto:${c.email}`} className="fit-cut fc-mail" title={c.email} style={{color:'var(--blue)',textDecoration:'none'}}>{c.email}</a>:'—'}</td>
-            <td style={{color:'var(--g600)'}}><span className="fit-cut fc-tel" title={c.phone||undefined}>{c.phone||'—'}</span></td>
             <td style={{color:'var(--g600)',fontSize:12}}>{typeLabel(c)}{c.groupCompany&&(c.type==='supplier'||c.type==='both')&&<div><span className="mt-tag ok">{tr("Group")}</span></div>}</td>
             <td className="tar">{cell(p.d)}</td>
             <td className="tar">{cell(p.c)}</td>
@@ -5268,6 +5264,12 @@ function OpsContactStatement({contact:c,sales,bills,bankTx,virmans,banks,onBack,
       {rows.length>0&&<Btn v="bex bsm" onClick={exportRows}><Ico n="export"/>{tr("Export Statement")}</Btn>}
       <Btn v="bgh bsm" onClick={()=>onEdit(c)}><Ico n="edit"/>{tr("Edit Contact")}</Btn>
     </FormHeader>
+    {(c.contact||c.email||c.phone||c.address)&&<div className="ct-info" aria-label={tr("Contact Info")}>
+      {c.contact&&<div className="ct-info-i"><div className="ct-info-l">{tr("Contact Person")}</div><div className="ct-info-v">{c.contact}</div></div>}
+      {c.email&&<div className="ct-info-i"><div className="ct-info-l">{tr("Email")}</div><div className="ct-info-v"><a href={`mailto:${c.email}`} className="ct-info-a">{c.email}</a></div></div>}
+      {c.phone&&<div className="ct-info-i"><div className="ct-info-l">{tr("Phone")}</div><div className="ct-info-v"><a href={`tel:${c.phone.replace(/[^\d+]/g,'')}`} className="ct-info-a">{c.phone}</a></div></div>}
+      {c.address&&<div className="ct-info-i ct-info-wide"><div className="ct-info-l">{tr("Address")}</div><div className="ct-info-v">{c.address}</div></div>}
+    </div>}
     {curs.length>1&&<div className="st-tabs" style={{marginBottom:14}}>{curs.map(k=><button key={k} className={`st-tab${k===cur?' active':''}`} onClick={()=>setCur(k)}>{k}</button>)}</div>}
     {entries.length===0?<div className="tcard"><div className="empty"><Ico n="customers" size={36}/><div className="empty-t">{tr("No invoices or payments yet")}</div><div className="empty-s">{tr("Invoices in this name and bank transactions with this contact appear here")}</div></div></div>:(<>
       <div className="ct-cards">
