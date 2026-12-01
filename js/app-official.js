@@ -1935,7 +1935,7 @@ function OffJrnList({jrn,bankTx,onEdit,onDelete,onDeleteMany}){
   const{sort,onSort}=useSort();
   const {pg,ps,setPg,setPs}=usePagination(q+'|'+kindF+JSON.stringify(sort));
   const paid=allocatedByDoc(bankTx);
-  const open=j=>r2(jrnTotal(j)-(paid[docKey('jrn',j.id)]||0));
+  const open=j=>j.contactId?r2(jrnTotal(j)-(paid[docKey('jrn',j.id)]||0)):0;
   const ql=q.trim().toLowerCase();
   const kindLbl=k=>k==='debit'?tr('Debit Voucher'):tr('Credit Voucher');
   const rows=sortRows([...jrn].reverse().filter(j=>(!kindF||(j.kind||'credit')===kindF)&&(!ql||[j.number,j.contactName,j.notes,...(j.lines||[]).map(l=>(l.category||'')+' '+(l.desc||''))].some(x=>(x||'').toLowerCase().includes(ql)))),sort,
@@ -1975,10 +1975,10 @@ function OffJrnList({jrn,bankTx,onEdit,onDelete,onDeleteMany}){
           <td style={{color:'var(--g500)',fontSize:12}}>{fmtD(j.date)||'—'}</td>
           <td style={{fontWeight:600}}>{j.number||'—'}</td>
           <td><span className={`ct-kind ct-k-${j.kind==='debit'?'jdebit':'jcredit'}`}>{kindLbl(j.kind)}</span></td>
-          <td>{j.contactName||'—'}</td>
+          <td>{j.contactId?(j.contactName||'—'):<span style={{color:'var(--g400)'}}>{tr("No contact")}</span>}</td>
           <td style={{color:'var(--g600)',fontSize:12}}>{cats.join(', ')||'—'}</td>
           <td className="tar" style={{fontWeight:600}}>{curFmt(j.currency||'GBP',jrnTotal(j))}</td>
-          <td className="tar" style={{color:o>0.005?'var(--g800)':'var(--g400)'}}>{o>0.005?curFmt(j.currency||'GBP',o):tr('Settled')}</td>
+          <td className="tar" style={{color:o>0.005?'var(--g800)':'var(--g400)'}}>{!j.contactId?'—':o>0.005?curFmt(j.currency||'GBP',o):tr('Settled')}</td>
           <td onClick={e=>e.stopPropagation()}><div className="aw">
             <button className="ab" onClick={()=>onEdit(j)} title={tr("Edit")} aria-label={tr("Edit")}><Ico n="edit"/></button>
             <button className="ab danger" onClick={()=>onDelete(j)} title={tr("Delete")} aria-label={tr("Delete")}><Ico n="trash"/></button>
@@ -2011,21 +2011,20 @@ function OffJrnForm({jrn:init,contacts,cats,autoNumber,paid,onSave,onCancel,dirt
   const label=isDebit?tr('Debit Voucher'):tr('Credit Voucher');
   const trySave=()=>{
     if(!j.date){uiAlert(tr('Enter a valid date.'));return;}
-    if(!j.contactId){uiAlert(tr('Select a contact.'));return;}
     const used=lines.filter(l=>String(l.amount||'').trim()!==''||l.category||(l.desc||'').trim());
     if(!used.length||!used.some(l=>+l.amount>0)){uiAlert(tr('Enter at least one line with an amount.'));return;}
     if(used.some(l=>!(+l.amount>0))){uiAlert(tr('Every line needs an amount above zero.'));return;}
     if(used.some(l=>!l.category)){uiAlert(tr('Pick an expense for every line ({0} without one).',used.filter(l=>!l.category).length));return;}
     const t2=r2(used.reduce((a,l)=>a+(+l.amount||0),0));
     if(paid>t2+0.005){uiAlert(tr('{0} has already been paid against this voucher, so its total cannot be lower than that.',curFmt(cur,paid)));return;}
-    onSave({...j,notes:toSentenceCase(j.notes||''),lines:used.map(l=>({...l,amount:r2(+l.amount),desc:toSentenceCase((l.desc||'').trim())}))});
+    onSave({...j,contactId:j.contactId||'',contactName:j.contactId?j.contactName:'',notes:toSentenceCase(j.notes||''),lines:used.map(l=>({...l,amount:r2(+l.amount),desc:toSentenceCase((l.desc||'').trim())}))});
   };
   return(<div className="content"><div className="fw">
     <FormHeader parent={'off_jrn'} onBack={_handleCancel} title={<>{j.id?tr("Edit {0}",label):tr("New {0}",label)}</>}>
       <Btn v="bp bsm" onClick={trySave}>{tr("Save")}</Btn>
     </FormHeader>
     <div className="tx-kinds" role="radiogroup" aria-label={tr("Voucher type")}>
-      {[['credit','tx-out','Credit Voucher','We owe the contact (e.g. a salary). Booked as an expense.'],['debit','tx-in','Debit Voucher','The contact owes us. Reduces the expense.']].map(([k,cls,l,h])=>(
+      {[['credit','tx-out','Credit Voucher','Books an expense; with a contact, we owe them (e.g. a salary).'],['debit','tx-in','Debit Voucher','Reduces an expense; with a contact, they owe us.']].map(([k,cls,l,h])=>(
         <button key={k} type="button" role="radio" aria-checked={(j.kind||'credit')===k} disabled={paid>0.005&&(j.kind||'credit')!==k}
           className={`tx-kind ${cls}${(j.kind||'credit')===k?' active':''}`} onClick={()=>s('kind',k)} title={paid>0.005?tr('Payments are allocated to this voucher, so its type stays.'):undefined}>
           <span className="tx-kind-l">{tr(l)}</span><span className="tx-kind-h">{tr(h)}</span>
@@ -2038,12 +2037,13 @@ function OffJrnForm({jrn:init,contacts,cats,autoNumber,paid,onSave,onCancel,dirt
         <Fld label={tr("Currency")}><select value={cur} onChange={e=>s('currency',e.target.value)} className="fi" disabled={paid>0.005}>{Object.entries(CURR).map(([c,sy])=><option key={c} value={c}>{c} ({sy})</option>)}</select></Fld>
       </div>
       <div className="fg g2" style={{marginTop:12}}>
-        <Fld label={tr("Contact *")}>
+        <Fld label={tr("Voucher contact")}>
           <select value={j.contactId||''} onChange={e=>setContact(e.target.value)} className="fi" disabled={paid>0.005}>
-            <option value="">{tr("— Select contact —")}</option>
+            <option value="">{tr("— No contact (expense only) —")}</option>
             {contactGroups.map(g=><optgroup key={g.type} label={g.label}>{g.list.map(c=><option key={c.id} value={c.id}>{contactName(c)}</option>)}</optgroup>)}
             {j.contactId&&!contacts.some(c=>c.id===j.contactId)&&<option value={j.contactId}>{tr("{0} (deleted)",j.contactName)}</option>}
           </select>
+          {!j.contactId&&<div className="fx-hint" style={{marginTop:6}}>{tr("Booked to the expense only, e.g. a year-end adjustment: no contact or bank balance changes and nothing is left to pay.")}</div>}
         </Fld>
         {cur!==HOME_CUR&&<GbpRateField cur={cur} date={j.date} amount={total} rate={j.gbpRate} src={j.gbpRateSrc} onChange={(r,src)=>setJ(d=>({...d,gbpRate:r,gbpRateSrc:src}))}/>}
       </div>
@@ -2120,7 +2120,7 @@ const ledgerEntries=({inv,rec,jrn,bankTx,banks,expCats,pfx={}})=>{
       push({...base,id:'pe'+d.id+'_'+k,details:up(d.supplier)+((i.desc||i.item)?' - '+(i.desc||i.item):''),account:expAcc(i.category||'Uncategorised')},a,d.currency||HOME_CUR,d.gbpRate);});
   });
   (jrn||[]).forEach(j=>(j.lines||[]).forEach((l,k)=>{const a=+l.amount||0;if(!a)return;
-    push({id:'jr'+j.id+'_'+k,date:j.date||'',ref:refOf('JRN',j.number,pfx.jrn||'JRN'),details:up(j.contactName)+((l.desc||j.notes)?' - '+(l.desc||j.notes):''),account:expAcc(l.category||'Uncategorised'),src:{type:'jrn',id:j.id}},j.kind==='debit'?-a:a,j.currency||HOME_CUR,j.gbpRate);}));
+    push({id:'jr'+j.id+'_'+k,date:j.date||'',ref:refOf('JRN',j.number,pfx.jrn||'JRN'),details:[j.contactId?up(j.contactName):'',l.desc||j.notes||''].filter(Boolean).join(' - '),account:expAcc(l.category||'Uncategorised'),src:{type:'jrn',id:j.id}},j.kind==='debit'?-a:a,j.currency||HOME_CUR,j.gbpRate);}));
   bankTx.forEach(t=>{
     const k=txKindOf(t);
     if(t.fx&&t.fxLeg!=='fee')return;
