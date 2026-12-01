@@ -1149,7 +1149,7 @@ function CategoryList({cats,direction,entries,onOpen,onEdit,onDelete}){
       <tbody>{groups.map(({main,children})=>(<React.Fragment key={main.id}>
         <tr>
           <td style={{fontWeight:700,color:'var(--g500)',fontFamily:'monospace',fontSize:12}}>{main.code||'—'}</td>
-          <td style={{fontWeight:700,cursor:'pointer'}} onClick={()=>onOpen(main)}>{main.name}{direction==='out'&&main.section==='cos'&&<span className="tx-draft">{tr('Cost of sales')}</span>}{direction==='out'&&main.section==='tax'&&<span className="tx-draft">{tr('Taxation')}</span>}</td>
+          <td style={{fontWeight:700,cursor:'pointer'}} onClick={()=>onOpen(main)}>{main.name}{direction==='out'&&main.section==='cos'&&<span className="tx-draft">{tr('Cost of sales')}</span>}{direction==='out'&&main.section==='tax'&&<span className="tx-draft">{tr('Taxation')}</span>}{direction==='out'&&main.section==='div'&&<span className="tx-draft">{tr('Dividends')}</span>}</td>
           <td className="tar" style={{fontWeight:700}}>{fmtTotal(catTotal([main.name,...children.map(c=>c.name)]))}</td>
           <td><div className="aw"><button className="ab" onClick={()=>onOpen(main)}><Ico n="eye"/></button><button className="ab" onClick={()=>onEdit(main)}><Ico n="edit"/></button><button className="ab danger" onClick={()=>onDelete(main.id,children.length>0)}><Ico n="trash"/></button></div></td>
         </tr>
@@ -1176,7 +1176,7 @@ function CategoryModal({cat,cats,onSave,onCancel}){
   const[code,setCode]=useState(cat.code||'');
   const[name,setName]=useState(cat.name||'');
   // Where an expense main category (and its sub-categories) is listed in the Ledgers Report
-  const[section,setSection]=useState(cat.section==='cos'||cat.section==='tax'?cat.section:'exp');
+  const[section,setSection]=useState(CAT_SECTIONS.includes(cat.section)?cat.section:'exp');
   const mains=cats.filter(x=>!x.parentId&&x.id!==cat.id);
   const label=cat.direction==='in'?tr('Income'):tr('Expense');
   const handleMainSelect=(v)=>{
@@ -1204,7 +1204,7 @@ function CategoryModal({cat,cats,onSave,onCancel}){
           <Fld label={tr("Name")}><input value={name} onChange={e=>setName(e.target.value)} className="fi" autoFocus/></Fld>
         </div>
         {cat.direction!=='in'&&mode==='main'&&<div style={{marginBottom:16}}><Fld label={tr("Ledgers Report section")}>
-          <select value={section} onChange={e=>setSection(e.target.value)} className="fi"><option value="exp">{tr("Expenses")}</option><option value="cos">{tr("Cost of sales")}</option><option value="tax">{tr("Taxation")}</option></select>
+          <select value={section} onChange={e=>setSection(e.target.value)} className="fi"><option value="exp">{tr("Expenses")}</option><option value="cos">{tr("Cost of sales")}</option><option value="tax">{tr("Taxation")}</option><option value="div">{tr("Dividends (not in the P&L, lowers the balance carried forward)")}</option></select>
         </Fld></div>}
       </>)}
       <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
@@ -2091,7 +2091,10 @@ function OffJrnForm({jrn:init,contacts,cats,autoNumber,paid,onSave,onCancel,dirt
 // are booked by hand (a bank expense row or the exchange-difference fee of a payment).
 // Entry: {id, date, ref, details, account:{key, section:'inc'|'cos'|'exp', name}, gbp (+ debit / − credit; null when a
 // rate is missing), cur, amount (same sign, in the record's currency), src:{type, id}}
-const LEDGER_SECTIONS=[['inc','Income'],['cos','Cost of sales'],['exp','Expenses'],['tax','Taxation']];
+// 'div' (equity dividends) is not income or expense: it is listed under the profit and loss account in the Ledgers
+// Report and lowers the balance carried forward, but stays out of the Profit and Loss Account statement
+const LEDGER_SECTIONS=[['inc','Income'],['cos','Cost of sales'],['exp','Expenses'],['tax','Taxation'],['div','Profit and loss account']];
+const CAT_SECTIONS=['cos','tax','div'];
 // A direct row (expense / income) of the bank, as the bank form saves it; older rows without a kind count as one
 // when they carry a category and settle nothing for a contact
 const txKindOf=t=>t.kind||(t.category&&!t.linkedDoc&&!t.contactId&&!(t.allocations&&t.allocations.length)?(t.type==='out'?'expense':'income'):(t.type||'in'));
@@ -2100,7 +2103,7 @@ const ledgerEntries=({inv,rec,jrn,bankTx,banks,expCats,pfx={}})=>{
   // Reference as on the report: type code + number, without our own number prefix (INV-000123 → SIN 000123)
   const refOf=(code,num,own)=>{let n=(num||'').trim();if(own&&n.toUpperCase().startsWith(own.toUpperCase()+'-'))n=n.slice(own.length+1);return n.toUpperCase().startsWith(code)?n:(code+' '+n).trim();};
   const byName={};(expCats||[]).forEach(c=>{byName[c.name]=c;});
-  const sectionOf=name=>{const c=byName[name];if(!c)return'exp';const m=c.parentId?(expCats.find(x=>x.id===c.parentId)||c):c;const sec=c.section||m.section;return sec==='cos'||sec==='tax'?sec:'exp';};
+  const sectionOf=name=>{const c=byName[name];if(!c)return'exp';const m=c.parentId?(expCats.find(x=>x.id===c.parentId)||c):c;const sec=c.section||m.section;return CAT_SECTIONS.includes(sec)?sec:'exp';};
   const expAcc=name=>{const sec=sectionOf(name);return{key:sec+':'+name,section:sec,name};};
   const incAcc=name=>({key:'inc:'+name,section:'inc',name});
   const push=(e,amount,cur,rate)=>{const g=toGbp(Math.abs(amount),cur,rate);out.push({...e,cur,amount:r2(amount),gbp:g==null?null:(amount<0?-g:g)});};
@@ -2164,10 +2167,12 @@ function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
     const a=accounts[e.account.key]||(accounts[e.account.key]={...e.account,bf:0,rows:[]});
     if(e.date<from)a.bf=r2(a.bf+e.gbp);else a.rows.push(e);
   });
-  const secOrder={inc:0,cos:1,exp:2,tax:3};
-  const list=Object.values(accounts).filter(a=>a.rows.length||Math.abs(a.bf)>0.005)
+  const secOrder={inc:0,cos:1,exp:2,tax:3,div:4};
+  const all=Object.values(accounts).filter(a=>a.rows.length||Math.abs(a.bf)>0.005)
     .sort((a,b)=>secOrder[a.section]-secOrder[b.section]||a.name.localeCompare(b.name));
-  list.forEach(a=>{a.rows.sort((x,y)=>natCmp(x.date,y.date)||natCmp(x.ref,y.ref));let run=a.bf;a.rows.forEach(r=>{run=r2(run+r.gbp);r.bal=run;});a.close=run;});
+  // Dividend accounts come after 'Profit and loss account: Brought forward', as on the accountant's report
+  const list=all.filter(a=>a.section!=='div'),divList=all.filter(a=>a.section==='div');
+  all.forEach(a=>{a.rows.sort((x,y)=>natCmp(x.date,y.date)||natCmp(x.ref,y.ref));let run=a.bf;a.rows.forEach(r=>{run=r2(run+r.gbp);r.bal=run;});a.close=run;});
   // Profit and loss brought forward: the opening amount entered for the time before this system, plus everything the
   // system holds from that date up to the start of this financial year
   // A year that starts before the opening date has only the records before it to go on
@@ -2175,20 +2180,23 @@ function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
   const opApplies=!opDate||opDate<=fy0;
   const opAmt=opApplies?(+opening.amount||0):0;
   const plBf=r2(opAmt+usable.filter(e=>e.date<fy0&&(!opApplies||!opDate||e.date>=opDate)).reduce((s,e)=>s+e.gbp,0));
-  const total=r2(plBf+list.reduce((s,a)=>s+a.close,0));
+  const total=r2(plBf+all.reduce((s,a)=>s+a.close,0));
   const secName=k=>(LEDGER_SECTIONS.find(([s])=>s===k)||[])[1];
   const accTitle=a=>`${secName(a.section)}: ${a.name}`;
   const num=v=>v==null?'':<span className={v<-0.005?'lr-neg':''}>{(v<0?'-':'')+fmt(Math.abs(v))}</span>;
   const closeLabel=isFyEnd?"Trf to 'Profit and loss account: Brought forward'":'Balance at '+shortD(to);
   const exportRows=()=>{
     const rows=[['Account','Date','Reference','Details','Debit','Credit','Balance']];
-    list.forEach(a=>{
+    const accRows=a=>{
       rows.push([accTitle(a),from,'','Balance brought forward','','',a.bf]);
       a.rows.forEach(r=>rows.push([accTitle(a),r.date,r.ref,r.details,r.gbp>0?r.gbp:'',r.gbp<0?-r.gbp:'',r.bal]));
       rows.push([accTitle(a),to,'',closeLabel,'','',a.close]);
-    });
+    };
+    list.forEach(accRows);
     rows.push(['Profit and loss account: Brought forward',from,'','Balance brought forward','','',plBf]);
-    rows.push(['Profit and loss account: Brought forward',to,'','Total','','',total]);
+    rows.push(['Profit and loss account: Brought forward',to,'','Balance before year end transfers to this account','','',plBf]);
+    divList.forEach(accRows);
+    rows.push(['Profit and loss account',to,'','Total','','',total]);
     exportExcel(rows,`ledgers-${from}-${to}`);
   };
   const saveOpening=()=>{
@@ -2222,8 +2230,8 @@ function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
       <div className="lr-head"><div className="lr-co">{(co.name||'Green Med Ltd').toUpperCase()}</div><div>Ledgers Report</div><div>From {shortD(from)} to {shortD(to)}</div></div>
       <table className="lr-tbl">
         <thead><tr><th style={{width:'9%'}}>Date</th><th style={{width:'15%'}}>Reference</th><th>Details</th><th className="tar" style={{width:'12%'}}>Debit</th><th className="tar" style={{width:'12%'}}>Credit</th><th className="tar" style={{width:'13%'}}>Balance</th></tr></thead>
-        {list.length===0&&<tbody><tr><td colSpan={6}><div className="empty"><div className="empty-t">{tr("Nothing booked in this period")}</div></div></td></tr></tbody>}
-        {list.map(a=><tbody key={a.key} className="lr-acc">
+        {all.length===0&&<tbody><tr><td colSpan={6}><div className="empty"><div className="empty-t">{tr("Nothing booked in this period")}</div></div></td></tr></tbody>}
+        {(()=>{const accBody=a=><tbody key={a.key} className="lr-acc">
           <tr className="lr-acc-h"><td colSpan={6}>{accTitle(a)}</td></tr>
           <tr><td>{shortD(from)}</td><td/><td>Balance brought forward</td><td/><td/><td className="tar">{num(a.bf)}</td></tr>
           {a.rows.map(r=><tr key={r.id}>
@@ -2231,13 +2239,17 @@ function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
             <td className="tar">{r.gbp>0?fmt(r.gbp):''}</td><td className="tar lr-neg">{r.gbp<0?fmt(-r.gbp):''}</td><td className="tar">{num(r.bal)}</td>
           </tr>)}
           <tr className="lr-close"><td>{shortD(to)}</td><td/><td>{closeLabel}</td><td/><td/><td className="tar"><span className="lr-total">{num(a.close)}</span></td></tr>
-        </tbody>)}
+        </tbody>;return<>
+        {list.map(accBody)}
         <tbody className="lr-acc">
           <tr className="lr-acc-h"><td colSpan={6}>Profit and loss account: Brought forward</td></tr>
           <tr><td>{shortD(from)}</td><td/><td>Balance brought forward</td><td/><td/><td className="tar">{num(plBf)}</td></tr>
           <tr className="lr-close"><td>{shortD(to)}</td><td/><td>Balance before year end transfers to this account</td><td/><td/><td className="tar"><span className="lr-total">{num(plBf)}</span></td></tr>
-          <tr className="lr-close"><td>{shortD(to)}</td><td/><td style={{fontWeight:600}}>Total</td><td/><td/><td className="tar"><span className="lr-total">{num(total)}</span></td></tr>
         </tbody>
+        {divList.map(accBody)}
+        <tbody className="lr-acc">
+          <tr className="lr-close"><td>{shortD(to)}</td><td/><td style={{fontWeight:600}}>Total</td><td/><td/><td className="tar"><span className="lr-total">{num(total)}</span></td></tr>
+        </tbody></>;})()}
       </table>
     </div>
   </div>);
@@ -2270,7 +2282,7 @@ function ProfitLossReport({co,inv,rec,jrn,bankTx,expCats}){
     const a=sec[e.account.name]||(sec[e.account.name]=[0,0]);
     a[i]-=e.gbp;
   });
-  const sections=LEDGER_SECTIONS.map(([k,label])=>{
+  const sections=LEDGER_SECTIONS.filter(([k])=>k!=='div').map(([k,label])=>{
     const rows=Object.entries(acc[k]||{}).map(([name,v])=>({name,exact:v,v:v.map(roundGbp)})).filter(r=>r.v[0]||r.v[1])
       .sort((a,b)=>a.name.localeCompare(b.name));
     const ex=[0,1].map(i=>Object.values(acc[k]||{}).reduce((s,v)=>s+v[i],0));
