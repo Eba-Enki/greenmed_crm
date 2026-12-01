@@ -2162,8 +2162,10 @@ function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
   const usable=entries.filter(e=>e.gbp!=null&&e.date);
   // Accounts with a balance brought forward (earlier in this financial year) or entries in the period
   const accounts={};
+  // Corporation tax is left out of the year's accounts, as on the accountant's Ledgers Report: it shows in the Profit
+  // and Loss Account and is part of the next year's balance brought forward
   usable.forEach(e=>{
-    if(e.date<fy0||e.date>to)return;
+    if(e.date<fy0||e.date>to||e.account.section==='tax')return;
     const a=accounts[e.account.key]||(accounts[e.account.key]={...e.account,bf:0,rows:[]});
     if(e.date<from)a.bf=r2(a.bf+e.gbp);else a.rows.push(e);
   });
