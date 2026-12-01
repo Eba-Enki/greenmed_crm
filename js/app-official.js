@@ -2170,8 +2170,11 @@ function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
   list.forEach(a=>{a.rows.sort((x,y)=>natCmp(x.date,y.date)||natCmp(x.ref,y.ref));let run=a.bf;a.rows.forEach(r=>{run=r2(run+r.gbp);r.bal=run;});a.close=run;});
   // Profit and loss brought forward: the opening amount entered for the time before this system, plus everything the
   // system holds from that date up to the start of this financial year
-  const opAmt=+opening.amount||0,opDate=opening.date||'';
-  const plBf=r2(opAmt+usable.filter(e=>e.date<fy0&&(!opDate||e.date>=opDate)).reduce((s,e)=>s+e.gbp,0));
+  // A year that starts before the opening date has only the records before it to go on
+  const opDate=opening.date||'';
+  const opApplies=!opDate||opDate<=fy0;
+  const opAmt=opApplies?(+opening.amount||0):0;
+  const plBf=r2(opAmt+usable.filter(e=>e.date<fy0&&(!opApplies||!opDate||e.date>=opDate)).reduce((s,e)=>s+e.gbp,0));
   const total=r2(plBf+list.reduce((s,a)=>s+a.close,0));
   const secName=k=>(LEDGER_SECTIONS.find(([s])=>s===k)||[])[1];
   const accTitle=a=>`${secName(a.section)}: ${a.name}`;
@@ -2241,8 +2244,9 @@ function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
 }
 
 // Profit and Loss Account for a UK financial year, with the year before alongside, laid out like the accountant's
-// statement: one line per ledger account in whole pounds (credit positive, debit in brackets); section and net totals
-// are added up from the rounded lines so every column casts. Same entries as the Ledgers Report.
+// statement: one line per ledger account in whole pounds (credit positive, debit in brackets). Totals are rounded from
+// the exact amounts, as the accountant's statements do (so a column can be a pound off its rounded lines). Same
+// entries as the Ledgers Report.
 const MONTHS_EN=['January','February','March','April','May','June','July','August','September','October','November','December'];
 const longD=d=>{const[y,m,dd]=(d||'').split('-').map(Number);return y?`${dd} ${MONTHS_EN[m-1]} ${y}`:'';};
 const roundGbp=v=>{const r=Math.sign(v)*Math.round(Math.abs(v));return r||0;};
@@ -2267,13 +2271,14 @@ function ProfitLossReport({co,inv,rec,jrn,bankTx,expCats}){
     a[i]-=e.gbp;
   });
   const sections=LEDGER_SECTIONS.map(([k,label])=>{
-    const rows=Object.entries(acc[k]||{}).map(([name,v])=>({name,v:v.map(roundGbp)})).filter(r=>r.v[0]||r.v[1])
+    const rows=Object.entries(acc[k]||{}).map(([name,v])=>({name,exact:v,v:v.map(roundGbp)})).filter(r=>r.v[0]||r.v[1])
       .sort((a,b)=>a.name.localeCompare(b.name));
-    return{k,label,rows,tot:[0,1].map(i=>rows.reduce((s,r)=>s+r.v[i],0))};
+    const ex=[0,1].map(i=>Object.values(acc[k]||{}).reduce((s,v)=>s+v[i],0));
+    return{k,label,rows,ex,tot:ex.map(roundGbp)};
   }).filter(s=>s.rows.length);
-  const totOf=k=>(sections.find(s=>s.k===k)||{tot:[0,0]}).tot;
-  const gross=[0,1].map(i=>totOf('inc')[i]+totOf('cos')[i]);
-  const net=[0,1].map(i=>sections.reduce((s,x)=>s+x.tot[i],0));
+  const exOf=k=>(sections.find(s=>s.k===k)||{ex:[0,0]}).ex;
+  const gross=[0,1].map(i=>roundGbp(exOf('inc')[i]+exOf('cos')[i]));
+  const net=[0,1].map(i=>roundGbp(sections.reduce((s,x)=>s+x.ex[i],0)));
   const n=v=>!v?'-':v<0?`(${Math.abs(v).toLocaleString('en-GB')})`:v.toLocaleString('en-GB');
   const exportRows=()=>{
     const rows=[['','',`${periods[0].yr} £`,`${periods[1].yr} £`]];
