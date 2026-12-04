@@ -175,9 +175,9 @@ const buildStandardPDF=async(doc,co,type,opts={})=>{
   const typeTitle=isInv?'COMMERCIAL INVOICE':isSalesQuote?'PROFORMA INVOICE':isPO?'PURCHASE ORDER':isPQ?'RECEIVED QUOTES':'PROFORMA INVOICE';
   const docLabel=isInv?'Invoice#':isSalesQuote?'Quote#':isPO?'PO#':isPQ?'R.Quote No#':'Quote#';
   
-  const billCompany=(isPO||isPQ)?(doc.supplierCompany||'—'):((doc.client&&doc.client.company)||'—');
+  const billCompany=(isPO||isPQ)?(doc.supplierCompany||doc.supplier||'—'):((doc.client&&(doc.client.company||doc.client.name))||'—');
   const billContact=(isPO||isPQ)?(doc.supplierContact||''):((doc.client&&doc.client.contact)||'');
-  const billEmail=(isPO||isPQ)?(doc.supplierEmail||''):((doc.client&&doc.client.email)||'');
+  const billEmail=(isPO||isPQ)?(doc.supplierEmail||doc.email||''):((doc.client&&doc.client.email)||'');
   const billAddr=(isPO||isPQ)?(doc.supplierAddress||''):((doc.client&&doc.client.address)||'');
   
   const ship=doc.shipTo||{};
@@ -779,9 +779,9 @@ function DocPage({doc,co,docType}){
   const docLabel=isInv?'Invoice#':isSalesQuote?'Quote#':isPO?'PO#':isPQ?'R.Quote No#':'Quote#';
   const billLabel=isPO?'Vendor':isPQ?'Supplier':'Bill To';
 
-  const billCompany=(isPO||isPQ)?(doc.supplierCompany||'—'):((doc.client&&doc.client.company)||'—');
+  const billCompany=(isPO||isPQ)?(doc.supplierCompany||doc.supplier||'—'):((doc.client&&(doc.client.company||doc.client.name))||'—');
   const billContact=(isPO||isPQ)?(doc.supplierContact||''):((doc.client&&doc.client.contact)||'');
-  const billEmail=(isPO||isPQ)?(doc.supplierEmail||''):((doc.client&&doc.client.email)||'');
+  const billEmail=(isPO||isPQ)?(doc.supplierEmail||doc.email||''):((doc.client&&doc.client.email)||'');
   const billAddr=(isPO||isPQ)?(doc.supplierAddress||''):((doc.client&&doc.client.address)||'');
 
   const hasShipTo=((doc.shipToEnabled||doc.shipTo)&&!isPO)||isPQ||isPO;
@@ -1049,9 +1049,9 @@ function DocSummaryBody({doc,co,docType,itemNote}){
   const typeLabel=tr(isSrc?(docType==='src_quote'?'Sub-supplier Quote':'Sub-supplier Invoice'):isInv?'Commercial Invoice':docType==='sales_quote'?'Sales Quotation':isPO?'Purchase Order':isPQ?'Received Quote':'Document');
 
   const partyLabel=(isPO||isPQ||isSrc)?tr('Supplier'):tr('Bill To');
-  const partyCompany=(isPO||isPQ||isSrc)?(doc.supplierCompany||'—'):((doc.client&&doc.client.company)||'—');
+  const partyCompany=(isPO||isPQ||isSrc)?(doc.supplierCompany||doc.supplier||'—'):((doc.client&&(doc.client.company||doc.client.name))||'—');
   const partyContact=(isPO||isPQ||isSrc)?(doc.supplierContact||''):((doc.client&&doc.client.contact)||'');
-  const partyEmail=(isPO||isPQ||isSrc)?(doc.supplierEmail||''):((doc.client&&doc.client.email)||'');
+  const partyEmail=(isPO||isPQ||isSrc)?(doc.supplierEmail||doc.email||''):((doc.client&&doc.client.email)||'');
   const partyAddr=(isPO||isPQ||isSrc)?(doc.supplierAddress||''):((doc.client&&doc.client.address)||'');
 
   const hasShipTo=!isSrc&&(((doc.shipToEnabled||doc.shipTo)&&!isPO)||isPQ||isPO);
