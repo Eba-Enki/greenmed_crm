@@ -625,6 +625,7 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
     {sec:tr('Reports')},
     {k:'off_ledger',ico:'calc',lbl:tr('Ledgers Report')},
     {k:'off_pl',ico:'percent',lbl:tr('Profit and Loss')},
+    {k:'off_bs',ico:'shield',lbl:tr('Statement of Financial Position')},
   ];
 
   // Sidebar + page header menu: Dashboard first, then the sections above
@@ -656,7 +657,7 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
   const selectedBank=(co.banks||[]).find(b=>b.id===selectedBankId)||null;
   const bankTxForAccount=selectedBank?bankTx.filter(t=>t.accountId===selectedBank.id):[];
 
-  const titles={off_invoices:tr('Invoices'),off_quotes:tr('Quotations'),off_pos:tr('Purchase Orders'),off_received:tr('Received Invoices'),off_expinv:tr('Expense Invoices'),off_jrn:tr('Vouchers'),off_ledger:tr('Ledgers Report'),off_pl:tr('Profit and Loss'),off_customers:tr('Contacts'),off_projects:tr('Projects'),off_expenses:tr('Expenses'),off_incomes:tr('Incomes'),off_bank:tr('Bank Accounts'),settings:tr('Settings'),home:tr('Dashboard')};
+  const titles={off_invoices:tr('Invoices'),off_quotes:tr('Quotations'),off_pos:tr('Purchase Orders'),off_received:tr('Received Invoices'),off_expinv:tr('Expense Invoices'),off_jrn:tr('Vouchers'),off_ledger:tr('Ledgers Report'),off_pl:tr('Profit and Loss'),off_bs:tr('Statement of Financial Position'),off_customers:tr('Contacts'),off_projects:tr('Projects'),off_expenses:tr('Expenses'),off_incomes:tr('Incomes'),off_bank:tr('Bank Accounts'),settings:tr('Settings'),home:tr('Dashboard')};
 
   dirtyCheckRef.current=null;
   const S=useStableComponents({SimpleDocForm,OffListView});
@@ -667,7 +668,7 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
         <div className="fh-slot"/>
         <React.Fragment key={navSeq}>
         {!['off_preview','off_form','off_custform','off_projform','off_bank_detail','off_banktx_form','off_fx_form','off_cat_detail','off_contact','off_jrnform'].includes(view)&&(()=>{
-          const offTitles={home:tr('Dashboard'),off_invoices:tr('Invoices'),off_quotes:tr('Quotations'),off_pos:tr('Purchase Orders'),off_received:tr('Received Invoices'),off_expinv:tr('Expense Invoices'),off_jrn:tr('Vouchers'),off_ledger:tr('Ledgers Report'),off_pl:tr('Profit and Loss'),off_customers:tr('Contacts'),off_projects:tr('Projects'),off_expenses:tr('Expenses'),off_incomes:tr('Incomes'),off_bank:tr('Bank Accounts'),settings:tr('Settings')};
+          const offTitles={home:tr('Dashboard'),off_invoices:tr('Invoices'),off_quotes:tr('Quotations'),off_pos:tr('Purchase Orders'),off_received:tr('Received Invoices'),off_expinv:tr('Expense Invoices'),off_jrn:tr('Vouchers'),off_ledger:tr('Ledgers Report'),off_pl:tr('Profit and Loss'),off_bs:tr('Statement of Financial Position'),off_customers:tr('Contacts'),off_projects:tr('Projects'),off_expenses:tr('Expenses'),off_incomes:tr('Incomes'),off_bank:tr('Bank Accounts'),settings:tr('Settings')};
           return(<PageHeader sb={NAV} isActive={isNav} onGo={goGuarded} session={session} title={offTitles[view]||''}>
             {view==='off_invoices'&&<Btn v="bp bsm" onClick={()=>{setCur(mkDoc('invoice'));go('off_form');}}><Ico n="plus"/>{tr("New Invoice")}</Btn>}
             {view==='off_quotes'&&<Btn v="bp bsm" onClick={()=>{setCur(mkDoc('quote'));go('off_form');}}><Ico n="plus"/>{tr("New Quotation")}</Btn>}
@@ -694,6 +695,7 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
         {view==='off_expinv'&&<S.OffListView type="received" items={recExpense} expense/>}
         {view==='off_jrn'&&<OffJrnList jrn={jrn} bankTx={bankTx} onEdit={j=>{setCur(j);go('off_jrnform');}} onDelete={handleDelJrn} onDeleteMany={ids=>{deleteDocs('jrn',ids);showToast(tr('{0} deleted',ids.size));}}/>}
         {view==='off_jrnform'&&cur&&<OffJrnForm jrn={cur} contacts={customers} cats={expCats} autoNumber={autoNumber} paid={(allocatedByDoc(bankTx)[docKey('jrn',cur.id)])||0} onSave={handleSaveJrn} onCancel={()=>go('off_jrn')} dirtyRef={dirtyCheckRef}/>}
+        {view==='off_bs'&&<FinancialPositionReport co={co} inv={inv} rec={rec} jrn={jrn} bankTx={bankTx} expCats={expCats} contacts={customers}/>}
         {view==='off_pl'&&<ProfitLossReport co={co} inv={inv} rec={rec} jrn={jrn} bankTx={bankTx} expCats={expCats}/>}
         {view==='off_ledger'&&<LedgersReport co={co} inv={inv} rec={rec} jrn={jrn} bankTx={bankTx} expCats={expCats} incomeCats={incomeCats} onOpening={pl=>{const newCo={...co,plOpening:pl};setCo(newCo);const stored=LS.get(ns+'co')||{};LS.set(ns+'co',{...stored,plOpening:pl});showToast(tr('Saved ✓'));}}/>}
         {view==='off_contact'&&customers.find(c=>c.id===selectedContactId)&&<OffContactStatement contact={customers.find(c=>c.id===selectedContactId)} inv={inv} rec={rec} jrn={jrn} bankTx={bankTx} banks={co.banks||[]} onBack={()=>go('off_customers')} onEdit={c=>{setCur(c);go('off_custform');}}/>}
@@ -1482,6 +1484,10 @@ function BankAccountModal({bank,onSave,onCancel}){
         <label style={{display:'flex',alignItems:'center',gap:8,fontSize:13,cursor:'pointer'}}>
           <input type="checkbox" checked={b.isDefault||false} onChange={e=>s('isDefault',e.target.checked)}/>
           <span>{tr("Set as default bank account")}</span>
+        </label>
+        <label style={{display:'flex',alignItems:'center',gap:8,fontSize:13,cursor:'pointer',marginTop:8}}>
+          <input type="checkbox" checked={b.directorAccount||false} onChange={e=>s('directorAccount',e.target.checked||undefined)}/>
+          <span>{tr("Payments made by the director (not a company bank account)")}</span>
         </label>
       </div>
       <div style={{display:'flex',gap:8,justifyContent:'flex-end'}}>
@@ -2290,6 +2296,124 @@ function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
 // statement: one line per ledger account in whole pounds (credit positive, debit in brackets). Totals are rounded from
 // the exact amounts, as the accountant's statements do (so a column can be a pound off its rounded lines). Same
 // entries as the Ledgers Report.
+// Statement of Financial Position at a financial year end, laid out like the accounts filed at Companies House
+// (statement + notes for debtors and creditors), whole pounds. Built from what the system holds:
+//   Debtors / Creditors  each contact's balance on that date (invoices, vouchers and the payments made against them,
+//                        in pounds at each record's rate): HMRC (the contact on corporation tax vouchers) under taxes
+//                        and social security, the director (owner contacts) under other debtors / creditors, everyone
+//                        else under trade debtors / creditors
+//   Cash at bank         the company's bank accounts; an account marked as paid by the director is his money and is
+//                        shown under other creditors instead
+//   Profit and loss      the opening amount plus every booked entry up to that date (tax and dividends included)
+// Net assets and shareholders' funds only agree once every receipt and payment is in the system and matched.
+function FinancialPositionReport({co,inv,rec,jrn,bankTx,expCats,contacts}){
+  const banks=co.banks||[];
+  const entries=ledgerEntries({inv,rec,jrn,bankTx,banks,expCats,pfx:{inv:co.invPfx,jrn:co.jrnPfx}});
+  const thisFy=fyStartOf(td());
+  const firstFy=entries.reduce((m,e)=>e.date&&fyStartOf(e.date)<m?fyStartOf(e.date):m,thisFy);
+  const years=[];for(let y=+thisFy.slice(0,4);y>=+firstFy.slice(0,4);y--)years.push(`${y}-03-01`);
+  const[fy,setFyS]=useState(()=>{try{const v=localStorage.getItem('off_bs_fy');return v&&/^\d{4}-03-01$/.test(v)?v:years[1]||thisFy;}catch{return years[1]||thisFy;}});
+  const setFy=v=>{setFyS(v);try{localStorage.setItem('off_bs_fy',v);}catch{}};
+  const D=fyEndOf(fy);
+  // Pounds of a bank row (the account's currency at the row's rate)
+  const rowGbp=t=>txGbp(t,banks);
+  // Contacts' balances in pounds on D (+ = they owe us)
+  const taxCats=new Set((expCats||[]).filter(c=>c.section==='tax'||(c.parentId&&((expCats.find(m=>m.id===c.parentId)||{}).section==='tax'))).map(c=>c.name));
+  const hmrcIds=new Set((jrn||[]).filter(j=>j.contactId&&(j.lines||[]).some(l=>taxCats.has(l.category))).map(j=>j.contactId));
+  const groups={tradeDeb:0,otherDeb:0,tradeCred:0,tax:0,otherCred:0};
+  const missing=[];
+  (contacts||[]).forEach(c=>{
+    const{entries:ce}=contactLedger(c,{inv,rec,jrn,bankTx,banks});
+    let bal=0;
+    ce.forEach(e=>{
+      if(!e.date||e.date>D)return;
+      let g;
+      if(e.doc){const rate=e.doc.gbpRate;g=toGbp(Math.abs(e.amount),e.cur,rate);}
+      else if(e.tx){const acc=rowGbp(e.tx);g=acc==null?null:(e.tx.xpay&&+e.tx.xpay.amount?Math.abs(e.amount)/ +e.tx.xpay.amount*acc:acc);}
+      if(g==null){missing.push(e.ref||e.desc);return;}
+      bal+=e.amount<0?-g:g;
+    });
+    bal=r2(bal);if(Math.abs(bal)<0.005)return;
+    if(hmrcIds.has(c.id)){groups.tax-=bal;return;}
+    if((c.type||'customer')==='owner'){if(bal>0)groups.otherDeb+=bal;else groups.otherCred-=bal;return;}
+    if(bal>0)groups.tradeDeb+=bal;else groups.tradeCred-=bal;
+  });
+  // Bank accounts on D
+  let cash=0;
+  banks.forEach(b=>{
+    let bal=b.openingBalanceDate&&b.openingBalanceDate<=D?(toGbp(+b.openingBalance||0,b.currency||HOME_CUR,b.openingGbpRate)||0):0;
+    bankTx.forEach(t=>{if(t.accountId!==b.id||!t.date||t.date>D)return;const g=rowGbp(t);if(g==null){missing.push(t.description||t.date);return;}bal+=t.type==='out'?-g:g;});
+    if(b.directorAccount){groups.otherCred-=bal;}else cash+=bal;
+  });
+  // Profit and loss account (a credit balance is a profit, shown positive)
+  const opening=co.plOpening||{};const opDate=opening.date||'';
+  // On the day before the opening date the balance is the opening amount itself; earlier years have no figure to go on
+  const pl=opDate&&D===dayBefore(opDate)?-r2(+opening.amount||0)
+    :-r2((opDate&&opDate<=D?(+opening.amount||0):0)+entries.filter(e=>e.gbp!=null&&e.date&&e.date<=D&&(!opDate||opDate>D||e.date>=opDate)).reduce((s,e)=>s+e.gbp,0));
+  const share=co.shareCapital!=null?+co.shareCapital:1;
+  const R=roundGbp;
+  const deb=R(groups.tradeDeb)+R(groups.otherDeb),cashR=R(cash),cur=deb+cashR;
+  const credLines=[['Trade creditors',R(groups.tradeCred)],['Taxes and social security',R(groups.tax)],['Other creditors',R(groups.otherCred)]].filter(([,v])=>v);
+  const cred=credLines.reduce((s,[,v])=>s+v,0);
+  const net=cur-cred;
+  const plR=R(pl),funds=share+plR;
+  const debLines=[['Trade debtors',R(groups.tradeDeb)],['Other debtors',R(groups.otherDeb)]].filter(([,v])=>v);
+  const n=v=>!v?'-':v<0?`(${Math.abs(v).toLocaleString('en-GB')})`:v.toLocaleString('en-GB');
+  const yr=D.slice(0,4);
+  const exportRows=()=>exportExcel([['',`${yr} £`],['Debtors',deb],['Cash at bank and in hand',cashR],['Creditors: amounts falling due within one year',-cred],['Net current assets',net],['Net assets',net],
+    ['Called up share capital',share],['Profit and loss account',plR],["Shareholders' funds",funds],[],
+    ...debLines.map(([l,v])=>['Debtors: '+l,v]),...credLines.map(([l,v])=>['Creditors: '+l,v])],`financial-position-${D}`);
+  return(<div className="content">
+    <div className="tcard lr-tools no-print">
+      <div className="lr-tools-row">
+        <Fld label={tr("Financial year")}><select className="fi" value={fy} onChange={e=>setFy(e.target.value)}>
+          {years.map(y=><option key={y} value={y}>{shortD(y)} – {shortD(fyEndOf(y))}</option>)}
+        </select></Fld>
+        <div style={{flex:1}}/>
+        <Btn v="bex bsm" onClick={exportRows}><Ico n="export"/>{tr("Excel")}</Btn>
+        <Btn v="bgh bsm" onClick={()=>window.print()}><Ico n="print"/>{tr("Print / PDF")}</Btn>
+      </div>
+      {net!==funds&&<div className="lr-warn"><Ico n="warn"/> {tr("Net assets ({0}) and shareholders' funds ({1}) differ by {2}: some receipts or payments are not in the system or not matched to their invoices yet.",n(net),n(funds),n(Math.abs(net-funds)))}</div>}
+      {missing.length>0&&<div className="lr-warn"><Ico n="warn"/> {tr('{0} record(s) have no GBP rate yet and are left out.',missing.length)}</div>}
+    </div>
+    <div className="lr-sheet pl-sheet bs-sheet">
+      <div className="lr-head bs-head"><div>{(co.name||'Green Med Ltd').toUpperCase()}</div><div>STATEMENT OF FINANCIAL POSITION</div><div>AS AT {longD(D).toUpperCase()}</div></div>
+      <table className="bs-tbl">
+        <colgroup><col/><col className="bs-c-note"/><col className="bs-c-n"/></colgroup>
+        <thead><tr><th/><th className="tar">Notes</th><th className="tar">{yr}<br/>£</th></tr></thead>
+        <tbody>
+          <tr className="bs-h"><td colSpan={3}>Current assets</td></tr>
+          {deb!==0&&<tr><td>Debtors</td><td className="tar">4</td><td className="tar">{n(deb)}</td></tr>}
+          <tr><td>Cash at bank and in hand</td><td/><td className={'tar'+(deb!==0?' pl-u':'')}>{n(cashR)}</td></tr>
+          {deb!==0&&<tr><td/><td/><td className="tar">{n(cur)}</td></tr>}
+          <tr className="bs-h"><td>Creditors: amounts falling due within one year</td><td className="tar">{deb!==0?5:4}</td><td className="tar pl-u">{n(-cred)}</td></tr>
+          <tr className="bs-h"><td>Net current assets</td><td/><td className="tar pl-u">{n(net)}</td></tr>
+          <tr className="bs-h"><td>Net assets</td><td/><td className="tar"><span className="bs-dbl">{n(net)}</span></td></tr>
+          <tr className="bs-h"><td colSpan={3}>Capital and reserves</td></tr>
+          <tr><td>Called up share capital</td><td/><td className="tar">{n(share)}</td></tr>
+          <tr><td>Profit and loss account</td><td/><td className="tar pl-u">{n(plR)}</td></tr>
+          <tr className="bs-h"><td>Shareholders' funds</td><td/><td className="tar"><span className="bs-dbl">{n(funds)}</span></td></tr>
+        </tbody>
+      </table>
+      <div className="bs-notes-t">NOTES TO THE ACCOUNTS</div>
+      <table className="bs-tbl">
+        <colgroup><col/><col className="bs-c-n"/></colgroup>
+        {deb!==0&&<tbody>
+          <tr className="bs-h"><td>4&nbsp;&nbsp;Debtors</td><td className="tar bs-yr">{yr}<br/>£</td></tr>
+          <tr className="bs-sub"><td>Amounts falling due within one year</td><td/></tr>
+          {debLines.map(([l,v],i)=><tr key={l}><td>{l}</td><td className={'tar'+(i===debLines.length-1&&debLines.length>1?' pl-u':'')}>{n(v)}</td></tr>)}
+          {debLines.length>1&&<tr><td/><td className="tar"><span className="bs-dbl">{n(deb)}</span></td></tr>}
+        </tbody>}
+        <tbody>
+          <tr className="bs-h"><td>{deb!==0?5:4}&nbsp;&nbsp;Creditors: amounts falling due within one year</td><td className="tar bs-yr">{yr}<br/>£</td></tr>
+          {credLines.map(([l,v],i)=><tr key={l}><td>{l}</td><td className={'tar'+(i===credLines.length-1&&credLines.length>1?' pl-u':'')}>{n(v)}</td></tr>)}
+          <tr><td/><td className="tar"><span className="bs-dbl">{n(cred)}</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>);
+}
+
 const MONTHS_EN=['January','February','March','April','May','June','July','August','September','October','November','December'];
 const longD=d=>{const[y,m,dd]=(d||'').split('-').map(Number);return y?`${dd} ${MONTHS_EN[m-1]} ${y}`:'';};
 const roundGbp=v=>{const r=Math.sign(v)*Math.round(Math.abs(v));return r||0;};
