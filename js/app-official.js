@@ -2176,8 +2176,49 @@ const FyTd=({date})=><td style={{color:'var(--g500)',fontSize:12,whiteSpace:'now
 const dayBefore=d=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()-1);return x.toISOString().slice(0,10);};
 const shortD=d=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(d||'');return m?`${m[3]}/${m[2]}/${m[1].slice(2)}`:(d||'');};
 
+// Report language: the three accounting reports print in English (as the accountant's) or Turkish, whatever the app
+// language is. The choice is shared by the three and remembered in this browser. Category names are the user's own
+// and stay as entered; only the two built-in accounts (Sales, Purchases) are translated.
+const RPT_TR={
+  'Ledgers Report':'Muavin Defter Raporu','From {0} to {1}':'{0} – {1} dönemi','Account':'Hesap','Date':'Tarih','Reference':'Referans',
+  'Details':'Açıklama','Debit':'Borç','Credit':'Alacak','Balance':'Bakiye','Balance brought forward':'Devreden bakiye',
+  "Trf to 'Profit and loss account: Brought forward'":"'Kâr ve zarar: Devreden' hesabına aktarım",'Balance at {0}':'{0} itibarıyla bakiye',
+  'Profit and loss account: Brought forward':'Kâr ve zarar: Devreden','Balance before year end transfers to this account':'Yıl sonu aktarımları öncesi bakiye',
+  'Total':'Toplam','Sales':'Satışlar','Purchases':'Alışlar',
+  'Profit And Loss Account':'Gelir Tablosu','For the year ended {0}':'{0} tarihinde sona eren yıl','Net (loss)/profit':'Net (zarar)/kâr',
+  'Gross profit':'Brüt kâr','Total {0}':'Toplam {0}',
+  'STATEMENT OF FINANCIAL POSITION':'BİLANÇO','AS AT {0}':'{0} TARİHİ İTİBARIYLA','Notes':'Dipnot','Current assets':'Dönen varlıklar',
+  'Debtors':'Alacaklar','Cash at bank and in hand':'Kasa ve bankalar','Creditors: amounts falling due within one year':'Kısa vadeli borçlar (bir yıl içinde ödenecek)',
+  'Net current assets':'Net dönen varlıklar','Net assets':'Net varlıklar','Capital and reserves':'Sermaye ve yedekler',
+  'Called up share capital':'Ödenmiş sermaye','Profit and loss account':'Geçmiş yıllar kâr/zararı',"Shareholders' funds":'Özkaynaklar',
+  'NOTES TO THE ACCOUNTS':'DİPNOTLAR','Amounts falling due within one year':'Bir yıl içinde tahsil edilecek tutarlar',
+  'Trade debtors':'Ticari alacaklar','Other debtors':'Diğer alacaklar','Trade creditors':'Ticari borçlar',
+  'Taxes and social security':'Vergi ve SGK borçları','Other creditors':'Diğer borçlar',
+};
+// Section headings of the Ledgers Report and the Profit and Loss Account
+const RPT_SEC_TR={inc:'Gelirler',cos:'Satışların Maliyeti',exp:'Giderler',tax:'Vergi',div:'Kâr ve zarar'};
+const MONTHS_TR=['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
+const rptL=lang=>(s,...a)=>{let t=lang==='tr'&&RPT_TR[s]||s;a.forEach((v,i)=>{t=t.split('{'+i+'}').join(v);});return t;};
+const rptAcc=(lang,name)=>lang==='tr'&&(name==='Sales'||name==='Purchases')?RPT_TR[name]:name;
+const rptUp=(lang,s)=>lang==='tr'?s.toLocaleUpperCase('tr-TR'):s.toUpperCase();
+// Amounts: 2 decimals for the ledger, whole pounds in brackets for the statements
+const rptMoney=lang=>v=>v.toLocaleString(lang==='tr'?'tr-TR':'en-GB',{minimumFractionDigits:2,maximumFractionDigits:2});
+const rptWhole=lang=>v=>!v?'-':v<0?`(${Math.abs(v).toLocaleString(lang==='tr'?'tr-TR':'en-GB')})`:v.toLocaleString(lang==='tr'?'tr-TR':'en-GB');
+const rptShortD=(lang,d)=>lang==='tr'?shortD(d).split('/').join('.'):shortD(d);
+const useRptLang=()=>{
+  const[lang,setLangS]=useState(()=>{try{return localStorage.getItem('off_rpt_lang')==='tr'?'tr':'en';}catch{return'en';}});
+  const setLang=v=>{setLangS(v);try{localStorage.setItem('off_rpt_lang',v);}catch{}};
+  return[lang,setLang];
+};
+function RptLangSwitch({lang,onChange}){
+  return(<div className="rpt-lang" role="radiogroup" aria-label={tr("Report language")}>
+    {[['en','EN'],['tr','TR']].map(([k,l])=><button key={k} type="button" role="radio" aria-checked={lang===k} className={lang===k?'on':''} onClick={()=>onChange(k)}>{l}</button>)}
+  </div>);
+}
+
 function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
   const banks=co.banks||[];
+  const[lang,setLang]=useRptLang();const L=rptL(lang);const money=rptMoney(lang);const sd=d=>rptShortD(lang,d);
   const entries=ledgerEntries({inv,rec,jrn,bankTx,banks,expCats,pfx:{inv:co.invPfx,jrn:co.jrnPfx}});
   const thisFy=fyStartOf(td());
   const firstFy=entries.reduce((m,e)=>e.date&&fyStartOf(e.date)<m?fyStartOf(e.date):m,thisFy);
@@ -2219,21 +2260,21 @@ function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
   const plBf=r2(opAmt+usable.filter(e=>e.date<fy0&&(!opApplies||!opDate||e.date>=opDate)).reduce((s,e)=>s+e.gbp,0));
   const total=r2(plBf+all.reduce((s,a)=>s+a.close,0));
   const secName=k=>(LEDGER_SECTIONS.find(([s])=>s===k)||[])[1];
-  const accTitle=a=>`${secName(a.section)}: ${a.name}`;
-  const num=v=>v==null?'':<span className={v<-0.005?'lr-neg':''}>{(v<0?'-':'')+fmt(Math.abs(v))}</span>;
-  const closeLabel=isFyEnd?"Trf to 'Profit and loss account: Brought forward'":'Balance at '+shortD(to);
+  const accTitle=a=>`${lang==='tr'?RPT_SEC_TR[a.section]:secName(a.section)}: ${rptAcc(lang,a.name)}`;
+  const num=v=>v==null?'':<span className={v<-0.005?'lr-neg':''}>{(v<0?'-':'')+money(Math.abs(v))}</span>;
+  const closeLabel=isFyEnd?L("Trf to 'Profit and loss account: Brought forward'"):L('Balance at {0}',sd(to));
   const exportRows=()=>{
-    const rows=[['Account','Date','Reference','Details','Debit','Credit','Balance']];
+    const rows=[[L('Account'),L('Date'),L('Reference'),L('Details'),L('Debit'),L('Credit'),L('Balance')]];
     const accRows=a=>{
-      rows.push([accTitle(a),from,'','Balance brought forward','','',a.bf]);
+      rows.push([accTitle(a),from,'',L('Balance brought forward'),'','',a.bf]);
       a.rows.forEach(r=>rows.push([accTitle(a),r.date,r.ref,r.details,r.gbp>0?r.gbp:'',r.gbp<0?-r.gbp:'',r.bal]));
       rows.push([accTitle(a),to,'',closeLabel,'','',a.close]);
     };
     list.forEach(accRows);
-    rows.push(['Profit and loss account: Brought forward',from,'','Balance brought forward','','',plBf]);
-    rows.push(['Profit and loss account: Brought forward',to,'','Balance before year end transfers to this account','','',plBf]);
+    rows.push([L('Profit and loss account: Brought forward'),from,'',L('Balance brought forward'),'','',plBf]);
+    rows.push([L('Profit and loss account: Brought forward'),to,'',L('Balance before year end transfers to this account'),'','',plBf]);
     divList.forEach(accRows);
-    rows.push(['Profit and loss account',to,'','Total','','',total]);
+    rows.push([lang==='tr'?RPT_SEC_TR.div:'Profit and loss account',to,'',L('Total'),'','',total]);
     exportExcel(rows,`ledgers-${from}-${to}`);
   };
   const saveOpening=()=>{
@@ -2251,6 +2292,7 @@ function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
         {!period.fy&&<><Fld label={tr("From")}><input type="date" className="fi" value={from} onChange={e=>setP({from:e.target.value,to})}/></Fld>
           <Fld label={tr("To")}><input type="date" className="fi" value={to} onChange={e=>setP({from,to:e.target.value})}/></Fld></>}
         <div style={{flex:1}}/>
+        <RptLangSwitch lang={lang} onChange={setLang}/>
         <Btn v="bex bsm" onClick={exportRows}><Ico n="export"/>{tr("Excel")}</Btn>
         <Btn v="bgh bsm" onClick={()=>window.print()}><Ico n="print"/>{tr("Print / PDF")}</Btn>
       </div>
@@ -2264,28 +2306,28 @@ function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
       {missing.length>0&&<div className="lr-warn"><Ico n="warn"/> {tr('{0} record(s) in this financial year have no GBP rate yet and are left out: {1}',missing.length,[...new Set(missing.map(e=>e.ref))].slice(0,8).join(', ')+(missing.length>8?'…':''))}</div>}
     </div>
     <div className="lr-sheet">
-      <div className="lr-head"><div className="lr-co">{(co.name||'Green Med Ltd').toUpperCase()}</div><div>Ledgers Report</div><div>From {shortD(from)} to {shortD(to)}</div></div>
+      <div className="lr-head"><div className="lr-co">{rptUp(lang,co.name||'Green Med Ltd')}</div><div>{L('Ledgers Report')}</div><div>{L('From {0} to {1}',sd(from),sd(to))}</div></div>
       <table className="lr-tbl">
-        <thead><tr><th style={{width:'9%'}}>Date</th><th style={{width:'15%'}}>Reference</th><th>Details</th><th className="tar" style={{width:'12%'}}>Debit</th><th className="tar" style={{width:'12%'}}>Credit</th><th className="tar" style={{width:'13%'}}>Balance</th></tr></thead>
+        <thead><tr><th style={{width:'9%'}}>{L('Date')}</th><th style={{width:'15%'}}>{L('Reference')}</th><th>{L('Details')}</th><th className="tar" style={{width:'12%'}}>{L('Debit')}</th><th className="tar" style={{width:'12%'}}>{L('Credit')}</th><th className="tar" style={{width:'13%'}}>{L('Balance')}</th></tr></thead>
         {all.length===0&&<tbody><tr><td colSpan={6}><div className="empty"><div className="empty-t">{tr("Nothing booked in this period")}</div></div></td></tr></tbody>}
         {(()=>{const accBody=a=><tbody key={a.key} className="lr-acc">
           <tr className="lr-acc-h"><td colSpan={6}>{accTitle(a)}</td></tr>
-          <tr><td>{shortD(from)}</td><td/><td>Balance brought forward</td><td/><td/><td className="tar">{num(a.bf)}</td></tr>
+          <tr><td>{sd(from)}</td><td/><td>{L('Balance brought forward')}</td><td/><td/><td className="tar">{num(a.bf)}</td></tr>
           {a.rows.map(r=><tr key={r.id}>
-            <td>{shortD(r.date)}</td><td>{r.ref}</td><td className="lr-det" title={r.details}>{r.details}</td>
-            <td className="tar">{r.gbp>0?fmt(r.gbp):''}</td><td className="tar lr-neg">{r.gbp<0?fmt(-r.gbp):''}</td><td className="tar">{num(r.bal)}</td>
+            <td>{sd(r.date)}</td><td>{r.ref}</td><td className="lr-det" title={r.details}>{r.details}</td>
+            <td className="tar">{r.gbp>0?money(r.gbp):''}</td><td className="tar lr-neg">{r.gbp<0?money(-r.gbp):''}</td><td className="tar">{num(r.bal)}</td>
           </tr>)}
-          <tr className="lr-close"><td>{shortD(to)}</td><td/><td>{closeLabel}</td><td/><td/><td className="tar"><span className="lr-total">{num(a.close)}</span></td></tr>
+          <tr className="lr-close"><td>{sd(to)}</td><td/><td>{closeLabel}</td><td/><td/><td className="tar"><span className="lr-total">{num(a.close)}</span></td></tr>
         </tbody>;return<>
         {list.map(accBody)}
         <tbody className="lr-acc">
-          <tr className="lr-acc-h"><td colSpan={6}>Profit and loss account: Brought forward</td></tr>
-          <tr><td>{shortD(from)}</td><td/><td>Balance brought forward</td><td/><td/><td className="tar">{num(plBf)}</td></tr>
-          <tr className="lr-close"><td>{shortD(to)}</td><td/><td>Balance before year end transfers to this account</td><td/><td/><td className="tar"><span className="lr-total">{num(plBf)}</span></td></tr>
+          <tr className="lr-acc-h"><td colSpan={6}>{L('Profit and loss account: Brought forward')}</td></tr>
+          <tr><td>{sd(from)}</td><td/><td>{L('Balance brought forward')}</td><td/><td/><td className="tar">{num(plBf)}</td></tr>
+          <tr className="lr-close"><td>{sd(to)}</td><td/><td>{L('Balance before year end transfers to this account')}</td><td/><td/><td className="tar"><span className="lr-total">{num(plBf)}</span></td></tr>
         </tbody>
         {divList.map(accBody)}
         <tbody className="lr-acc">
-          <tr className="lr-close"><td>{shortD(to)}</td><td/><td style={{fontWeight:600}}>Total</td><td/><td/><td className="tar"><span className="lr-total">{num(total)}</span></td></tr>
+          <tr className="lr-close"><td>{sd(to)}</td><td/><td style={{fontWeight:600}}>{L('Total')}</td><td/><td/><td className="tar"><span className="lr-total">{num(total)}</span></td></tr>
         </tbody></>;})()}
       </table>
     </div>
@@ -2308,6 +2350,7 @@ function LedgersReport({co,inv,rec,jrn,bankTx,expCats,incomeCats,onOpening}){
 // Net assets and shareholders' funds only agree once every receipt and payment is in the system and matched.
 function FinancialPositionReport({co,inv,rec,jrn,bankTx,expCats,contacts}){
   const banks=co.banks||[];
+  const[lang,setLang]=useRptLang();const L=rptL(lang);
   const entries=ledgerEntries({inv,rec,jrn,bankTx,banks,expCats,pfx:{inv:co.invPfx,jrn:co.jrnPfx}});
   const thisFy=fyStartOf(td());
   const firstFy=entries.reduce((m,e)=>e.date&&fyStartOf(e.date)<m?fyStartOf(e.date):m,thisFy);
@@ -2358,11 +2401,11 @@ function FinancialPositionReport({co,inv,rec,jrn,bankTx,expCats,contacts}){
   const net=cur-cred;
   const plR=R(pl),funds=share+plR;
   const debLines=[['Trade debtors',R(groups.tradeDeb)],['Other debtors',R(groups.otherDeb)]].filter(([,v])=>v);
-  const n=v=>!v?'-':v<0?`(${Math.abs(v).toLocaleString('en-GB')})`:v.toLocaleString('en-GB');
+  const n=rptWhole(lang);
   const yr=D.slice(0,4);
-  const exportRows=()=>exportExcel([['',`${yr} £`],['Debtors',deb],['Cash at bank and in hand',cashR],['Creditors: amounts falling due within one year',-cred],['Net current assets',net],['Net assets',net],
-    ['Called up share capital',share],['Profit and loss account',plR],["Shareholders' funds",funds],[],
-    ...debLines.map(([l,v])=>['Debtors: '+l,v]),...credLines.map(([l,v])=>['Creditors: '+l,v])],`financial-position-${D}`);
+  const exportRows=()=>exportExcel([['',`${yr} £`],[L('Debtors'),deb],[L('Cash at bank and in hand'),cashR],[L('Creditors: amounts falling due within one year'),-cred],[L('Net current assets'),net],[L('Net assets'),net],
+    [L('Called up share capital'),share],[L('Profit and loss account'),plR],[L("Shareholders' funds"),funds],[],
+    ...debLines.map(([l,v])=>[L('Debtors')+': '+L(l),v]),...credLines.map(([l,v])=>[L('Creditors: amounts falling due within one year')+': '+L(l),v])],`financial-position-${D}`);
   return(<div className="content">
     <div className="tcard lr-tools no-print">
       <div className="lr-tools-row">
@@ -2370,6 +2413,7 @@ function FinancialPositionReport({co,inv,rec,jrn,bankTx,expCats,contacts}){
           {years.map(y=><option key={y} value={y}>{shortD(y)} – {shortD(fyEndOf(y))}</option>)}
         </select></Fld>
         <div style={{flex:1}}/>
+        <RptLangSwitch lang={lang} onChange={setLang}/>
         <Btn v="bex bsm" onClick={exportRows}><Ico n="export"/>{tr("Excel")}</Btn>
         <Btn v="bgh bsm" onClick={()=>window.print()}><Ico n="print"/>{tr("Print / PDF")}</Btn>
       </div>
@@ -2377,36 +2421,36 @@ function FinancialPositionReport({co,inv,rec,jrn,bankTx,expCats,contacts}){
       {missing.length>0&&<div className="lr-warn"><Ico n="warn"/> {tr('{0} record(s) have no GBP rate yet and are left out.',missing.length)}</div>}
     </div>
     <div className="lr-sheet pl-sheet bs-sheet">
-      <div className="lr-head bs-head"><div>{(co.name||'Green Med Ltd').toUpperCase()}</div><div>STATEMENT OF FINANCIAL POSITION</div><div>AS AT {longD(D).toUpperCase()}</div></div>
+      <div className="lr-head bs-head"><div>{rptUp(lang,co.name||'Green Med Ltd')}</div><div>{L('STATEMENT OF FINANCIAL POSITION')}</div><div>{L('AS AT {0}',rptUp(lang,longD(D,lang)))}</div></div>
       <table className="bs-tbl">
         <colgroup><col/><col className="bs-c-note"/><col className="bs-c-n"/></colgroup>
-        <thead><tr><th/><th className="tar">Notes</th><th className="tar">{yr}<br/>£</th></tr></thead>
+        <thead><tr><th/><th className="tar">{L('Notes')}</th><th className="tar">{yr}<br/>£</th></tr></thead>
         <tbody>
-          <tr className="bs-h"><td colSpan={3}>Current assets</td></tr>
-          {deb!==0&&<tr><td>Debtors</td><td className="tar">4</td><td className="tar">{n(deb)}</td></tr>}
-          <tr><td>Cash at bank and in hand</td><td/><td className={'tar'+(deb!==0?' pl-u':'')}>{n(cashR)}</td></tr>
+          <tr className="bs-h"><td colSpan={3}>{L('Current assets')}</td></tr>
+          {deb!==0&&<tr><td>{L('Debtors')}</td><td className="tar">4</td><td className="tar">{n(deb)}</td></tr>}
+          <tr><td>{L('Cash at bank and in hand')}</td><td/><td className={'tar'+(deb!==0?' pl-u':'')}>{n(cashR)}</td></tr>
           {deb!==0&&<tr><td/><td/><td className="tar">{n(cur)}</td></tr>}
-          <tr className="bs-h"><td>Creditors: amounts falling due within one year</td><td className="tar">{deb!==0?5:4}</td><td className="tar pl-u">{n(-cred)}</td></tr>
-          <tr className="bs-h"><td>Net current assets</td><td/><td className="tar pl-u">{n(net)}</td></tr>
-          <tr className="bs-h"><td>Net assets</td><td/><td className="tar"><span className="bs-dbl">{n(net)}</span></td></tr>
-          <tr className="bs-h"><td colSpan={3}>Capital and reserves</td></tr>
-          <tr><td>Called up share capital</td><td/><td className="tar">{n(share)}</td></tr>
-          <tr><td>Profit and loss account</td><td/><td className="tar pl-u">{n(plR)}</td></tr>
-          <tr className="bs-h"><td>Shareholders' funds</td><td/><td className="tar"><span className="bs-dbl">{n(funds)}</span></td></tr>
+          <tr className="bs-h"><td>{L('Creditors: amounts falling due within one year')}</td><td className="tar">{deb!==0?5:4}</td><td className="tar pl-u">{n(-cred)}</td></tr>
+          <tr className="bs-h"><td>{L('Net current assets')}</td><td/><td className="tar pl-u">{n(net)}</td></tr>
+          <tr className="bs-h"><td>{L('Net assets')}</td><td/><td className="tar"><span className="bs-dbl">{n(net)}</span></td></tr>
+          <tr className="bs-h"><td colSpan={3}>{L('Capital and reserves')}</td></tr>
+          <tr><td>{L('Called up share capital')}</td><td/><td className="tar">{n(share)}</td></tr>
+          <tr><td>{L('Profit and loss account')}</td><td/><td className="tar pl-u">{n(plR)}</td></tr>
+          <tr className="bs-h"><td>{L("Shareholders' funds")}</td><td/><td className="tar"><span className="bs-dbl">{n(funds)}</span></td></tr>
         </tbody>
       </table>
-      <div className="bs-notes-t">NOTES TO THE ACCOUNTS</div>
+      <div className="bs-notes-t">{L('NOTES TO THE ACCOUNTS')}</div>
       <table className="bs-tbl">
         <colgroup><col/><col className="bs-c-n"/></colgroup>
         {deb!==0&&<tbody>
-          <tr className="bs-h"><td>4&nbsp;&nbsp;Debtors</td><td className="tar bs-yr">{yr}<br/>£</td></tr>
-          <tr className="bs-sub"><td>Amounts falling due within one year</td><td/></tr>
-          {debLines.map(([l,v],i)=><tr key={l}><td>{l}</td><td className={'tar'+(i===debLines.length-1&&debLines.length>1?' pl-u':'')}>{n(v)}</td></tr>)}
+          <tr className="bs-h"><td>4&nbsp;&nbsp;{L('Debtors')}</td><td className="tar bs-yr">{yr}<br/>£</td></tr>
+          <tr className="bs-sub"><td>{L('Amounts falling due within one year')}</td><td/></tr>
+          {debLines.map(([l,v],i)=><tr key={l}><td>{L(l)}</td><td className={'tar'+(i===debLines.length-1&&debLines.length>1?' pl-u':'')}>{n(v)}</td></tr>)}
           {debLines.length>1&&<tr><td/><td className="tar"><span className="bs-dbl">{n(deb)}</span></td></tr>}
         </tbody>}
         <tbody>
-          <tr className="bs-h"><td>{deb!==0?5:4}&nbsp;&nbsp;Creditors: amounts falling due within one year</td><td className="tar bs-yr">{yr}<br/>£</td></tr>
-          {credLines.map(([l,v],i)=><tr key={l}><td>{l}</td><td className={'tar'+(i===credLines.length-1&&credLines.length>1?' pl-u':'')}>{n(v)}</td></tr>)}
+          <tr className="bs-h"><td>{deb!==0?5:4}&nbsp;&nbsp;{L('Creditors: amounts falling due within one year')}</td><td className="tar bs-yr">{yr}<br/>£</td></tr>
+          {credLines.map(([l,v],i)=><tr key={l}><td>{L(l)}</td><td className={'tar'+(i===credLines.length-1&&credLines.length>1?' pl-u':'')}>{n(v)}</td></tr>)}
           <tr><td/><td className="tar"><span className="bs-dbl">{n(cred)}</span></td></tr>
         </tbody>
       </table>
@@ -2415,10 +2459,11 @@ function FinancialPositionReport({co,inv,rec,jrn,bankTx,expCats,contacts}){
 }
 
 const MONTHS_EN=['January','February','March','April','May','June','July','August','September','October','November','December'];
-const longD=d=>{const[y,m,dd]=(d||'').split('-').map(Number);return y?`${dd} ${MONTHS_EN[m-1]} ${y}`:'';};
+const longD=(d,lang)=>{const[y,m,dd]=(d||'').split('-').map(Number);return y?`${dd} ${(lang==='tr'?MONTHS_TR:MONTHS_EN)[m-1]} ${y}`:'';};
 const roundGbp=v=>{const r=Math.sign(v)*Math.round(Math.abs(v));return r||0;};
 function ProfitLossReport({co,inv,rec,jrn,bankTx,expCats}){
   const banks=co.banks||[];
+  const[lang,setLang]=useRptLang();const L=rptL(lang);
   const entries=ledgerEntries({inv,rec,jrn,bankTx,banks,expCats,pfx:{inv:co.invPfx,jrn:co.jrnPfx}});
   const thisFy=fyStartOf(td());
   const firstFy=entries.reduce((m,e)=>e.date&&fyStartOf(e.date)<m?fyStartOf(e.date):m,thisFy);
@@ -2441,20 +2486,20 @@ function ProfitLossReport({co,inv,rec,jrn,bankTx,expCats}){
     const rows=Object.entries(acc[k]||{}).map(([name,v])=>({name,exact:v,v:v.map(roundGbp)})).filter(r=>r.v[0]||r.v[1])
       .sort((a,b)=>a.name.localeCompare(b.name));
     const ex=[0,1].map(i=>Object.values(acc[k]||{}).reduce((s,v)=>s+v[i],0));
-    return{k,label,rows,ex,tot:ex.map(roundGbp)};
+    return{k,label:lang==='tr'?RPT_SEC_TR[k]:label,rows,ex,tot:ex.map(roundGbp)};
   }).filter(s=>s.rows.length);
   const exOf=k=>(sections.find(s=>s.k===k)||{ex:[0,0]}).ex;
   const gross=[0,1].map(i=>roundGbp(exOf('inc')[i]+exOf('cos')[i]));
   const net=[0,1].map(i=>roundGbp(sections.reduce((s,x)=>s+x.ex[i],0)));
-  const n=v=>!v?'-':v<0?`(${Math.abs(v).toLocaleString('en-GB')})`:v.toLocaleString('en-GB');
+  const n=rptWhole(lang);
   const exportRows=()=>{
     const rows=[['','',`${periods[0].yr} £`,`${periods[1].yr} £`]];
     sections.forEach(s=>{
-      s.rows.forEach((r,j)=>rows.push([j?'':s.label,r.name,r.v[0],r.v[1]]));
-      rows.push([`Total ${s.label.toLowerCase()}`,'',s.tot[0],s.tot[1]]);
-      if(s.k==='cos')rows.push(['Gross profit','',gross[0],gross[1]]);
+      s.rows.forEach((r,j)=>rows.push([j?'':s.label,rptAcc(lang,r.name),r.v[0],r.v[1]]));
+      rows.push([L('Total {0}',s.label.toLocaleLowerCase(lang==='tr'?'tr-TR':'en-GB')),'',s.tot[0],s.tot[1]]);
+      if(s.k==='cos')rows.push([L('Gross profit'),'',gross[0],gross[1]]);
     });
-    rows.push(['Net (loss)/profit','',net[0],net[1]]);
+    rows.push([L('Net (loss)/profit'),'',net[0],net[1]]);
     exportExcel(rows,`profit-and-loss-${periods[0].end}`);
   };
   return(<div className="content">
@@ -2465,20 +2510,21 @@ function ProfitLossReport({co,inv,rec,jrn,bankTx,expCats}){
         </select></Fld>
         <span className="fx-hint pl-hint">{tr("Compared with the financial year before. Whole pounds; costs in brackets.")}</span>
         <div style={{flex:1}}/>
+        <RptLangSwitch lang={lang} onChange={setLang}/>
         <Btn v="bex bsm" onClick={exportRows}><Ico n="export"/>{tr("Excel")}</Btn>
         <Btn v="bgh bsm" onClick={()=>window.print()}><Ico n="print"/>{tr("Print / PDF")}</Btn>
       </div>
       {missing.length>0&&<div className="lr-warn"><Ico n="warn"/> {tr('{0} record(s) in this financial year have no GBP rate yet and are left out: {1}',missing.length,[...new Set(missing.map(e=>e.ref))].slice(0,8).join(', ')+(missing.length>8?'…':''))}</div>}
     </div>
     <div className="lr-sheet pl-sheet">
-      <div className="lr-head"><div className="lr-co">{(co.name||'Green Med Ltd').toUpperCase()}</div><div>Profit And Loss Account</div><div>For the year ended {longD(periods[0].end)}</div></div>
+      <div className="lr-head"><div className="lr-co">{rptUp(lang,co.name||'Green Med Ltd')}</div><div>{L('Profit And Loss Account')}</div><div>{L('For the year ended {0}',longD(periods[0].end,lang))}</div></div>
       <table className="pl-tbl">
         <colgroup><col className="pl-c-sec"/><col/><col className="pl-c-n"/><col className="pl-c-n"/><col className="pl-c-gap"/><col className="pl-c-n"/><col className="pl-c-n"/></colgroup>
         <thead><tr><th/><th/><th/><th className="tar">{periods[0].yr}<br/>£</th><th/><th/><th className="tar">{periods[1].yr}<br/>£</th></tr></thead>
         {sections.length===0&&<tbody><tr><td colSpan={7}><div className="empty"><div className="empty-t">{tr("Nothing booked in this period")}</div></div></td></tr></tbody>}
         {sections.map(s=><tbody key={s.k} className="pl-sec">
           {s.rows.map((r,j)=>{const last=j===s.rows.length-1;return(<tr key={r.name}>
-            <td>{j?'':s.label}</td><td>{r.name}</td>
+            <td>{j?'':s.label}</td><td>{rptAcc(lang,r.name)}</td>
             <td className={'tar'+(last?' pl-u':'')}>{n(r.v[0])}</td><td/><td/>
             <td className={'tar'+(last?' pl-u':'')}>{n(r.v[1])}</td><td/>
           </tr>);})}
@@ -2486,7 +2532,7 @@ function ProfitLossReport({co,inv,rec,jrn,bankTx,expCats}){
           {s.k==='cos'&&<tr><td/><td/><td/><td className="tar">{n(gross[0])}</td><td/><td/><td className="tar">{n(gross[1])}</td></tr>}
         </tbody>)}
         {sections.length>0&&<tbody><tr className="pl-net">
-          <td colSpan={2}>Net (loss)/profit</td><td/><td className="tar"><span className="pl-dbl">{n(net[0])}</span></td><td/><td/><td className="tar"><span className="pl-dbl">{n(net[1])}</span></td>
+          <td colSpan={2}>{L('Net (loss)/profit')}</td><td/><td className="tar"><span className="pl-dbl">{n(net[0])}</span></td><td/><td/><td className="tar"><span className="pl-dbl">{n(net[1])}</span></td>
         </tr></tbody>}
       </table>
     </div>

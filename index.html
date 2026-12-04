@@ -465,6 +465,13 @@ table.ie tbody tr.ie-drop-after td{box-shadow:inset 0 -2px 0 var(--gm-400)}
 .pl-u{border-bottom:1px solid #111}
 .pl-net td{padding-top:24px}
 .pl-dbl{display:inline-block;min-width:72px;padding:1px 0 2px;border-top:1px solid #111;border-bottom:3px double #111}
+/* Report language switch (EN / TR) on the accounting reports */
+.rpt-lang{display:inline-flex;align-self:flex-end;padding:2px;border:1px solid var(--g200);border-radius:8px;background:var(--g50);gap:2px}
+.rpt-lang button{border:0;background:transparent;color:var(--g600);font:600 12px/1 inherit;letter-spacing:.04em;padding:7px 10px;border-radius:6px;cursor:pointer;transition:background-color .15s,color .15s,box-shadow .15s,transform .15s cubic-bezier(.34,1.56,.64,1)}
+.rpt-lang button:hover{color:var(--g900);background:#fff}
+.rpt-lang button:focus-visible{outline:2px solid var(--gm-400);outline-offset:1px}
+.rpt-lang button:active{transform:scale(.96)}
+.rpt-lang button.on{background:#fff;color:var(--gm-500,var(--gm-400));box-shadow:0 1px 2px rgba(26,42,10,.08),0 2px 6px rgba(26,42,10,.06)}
 /* Statement of Financial Position (Official) — as filed at Companies House */
 .bs-sheet{font-family:'Times New Roman',Times,serif;font-size:13.5px;max-width:860px}
 .bs-head{text-align:center;font-weight:700;font-size:15px;line-height:1.5;padding-bottom:14px;border-bottom:1px solid #111;margin-bottom:22px}
