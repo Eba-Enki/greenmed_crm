@@ -515,11 +515,12 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
   }
 
   function OffListView({type,items,expense}){
-    const[fs,setFs]=useState({s:'',q:'',dateFrom:'',dateTo:''});
+    const[fs,setFs]=useState({s:'',q:'',dateFrom:'',dateTo:'',fy:''});
     const[quickView,setQuickView]=useState(null);
     const{sort,onSort}=useSort();
     const {pg,ps,setPg,setPs}=usePagination(JSON.stringify(fs)+JSON.stringify(sort));
     const isRec=type==='received';
+    const hasFy=type==='invoice'||isRec; // documents that are booked to a financial year
     const lbl=type==='invoice'?tr('Invoice'):type==='po'?tr('Purchase Order'):isRec?(expense?tr('Expense Invoice'):tr('Received Invoice')):tr('Quotation');
     const sts=type==='invoice'?['draft','sent','partial','paid','overdue','cancelled']:type==='po'?['draft','sent','approved','received','cancelled']:isRec?['pending','partial','paid','overdue','cancelled']:['draft','sent','accepted','declined','cancelled'];
     const filtered=items.filter(d=>{
@@ -528,11 +529,12 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
       if(fs.s&&d.status!==fs.s)return false;
       if(fs.dateFrom&&d.date<fs.dateFrom)return false;
       if(fs.dateTo&&d.date>fs.dateTo)return false;
+      if(hasFy&&!inFy(d.date,fs.fy))return false;
       return true;
     });
     const partyName=d=>(isRec?d.supplier:(d&&d.client&&d.client.name))||'';
-    const sorted=sortRows([...filtered].reverse(),sort,{date:d=>d.date,no:d=>d.number,party:partyName,project:d=>d.project,amount:d=>dt(d.items||[]),status:d=>d.status});
-    const exportRows=list=>exportExcel([['Date','Number',isRec?'Supplier':'Customer','Amount','Status'],...list.map(d=>[d.date,d.number,partyName(d),fmt(dt(d.items||[])),d.status])],type);
+    const sorted=sortRows([...filtered].reverse(),sort,{date:d=>d.date,fy:d=>d.date,no:d=>d.number,party:partyName,project:d=>d.project,amount:d=>dt(d.items||[]),status:d=>d.status});
+    const exportRows=list=>exportExcel([['Date',...(hasFy?['Financial Year']:[]),'Number',isRec?'Supplier':'Customer','Amount','Status'],...list.map(d=>[d.date,...(hasFy?[fyLabel(d.date)]:[]),d.number,partyName(d),fmt(dt(d.items||[])),d.status])],type);
     const bulk=useBulkSelect(sorted.map(d=>d.id));
     const picked=sorted.filter(d=>bulk.has(d.id));
     const[zipBusy,setZipBusy]=useState(false);
@@ -552,7 +554,8 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
     return(
       <div className="content">
         <ListTools q={fs.q} onQ={v=>setFs(f=>({...f,q:v}))} placeholder={tr("Search {0} or ref...", isRec?tr('supplier'):tr('customer'))}
-          active={[fs.s,fs.dateFrom,fs.dateTo].filter(Boolean).length} onClear={()=>setFs(f=>({...f,s:'',dateFrom:'',dateTo:''}))} onExport={()=>exportRows(sorted)}>
+          active={[fs.s,fs.dateFrom,fs.dateTo,fs.fy].filter(Boolean).length} onClear={()=>setFs(f=>({...f,s:'',dateFrom:'',dateTo:'',fy:''}))} onExport={()=>exportRows(sorted)}>
+          {hasFy&&<FyFilter value={fs.fy} onChange={v=>setFs(f=>({...f,fy:v}))} dates={items.map(d=>d.date)}/>}
           <FilterField label={tr("Status")}><select value={fs.s} onChange={e=>setFs(f=>({...f,s:e.target.value}))}>
             <option value="">{tr("All Statuses")}</option>{sts.map(s=><option key={s} value={s}>{(SM[s]&&SM[s].l)||s}</option>)}
           </select></FilterField>
@@ -568,10 +571,11 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
           <div className="tcard"><div className="empty"><Ico n={type==='invoice'?'invoice':isRec?'received':type==='po'?'po':'quote'} size={40}/><div className="empty-t">{tr("No {0}s yet", lbl.toLowerCase())}</div></div></div>
         ):(
           <div className="tcard">
-            <table className="dt dt-fit" data-grow={type==='po'?"4 5":"4"}>
+            <table className="dt dt-fit" data-grow={type==='po'?"4 5":hasFy?"5":"4"}>
               <thead><tr>
                 <SelTh bulk={bulk}/>
                 <SortTh k="date" sort={sort} onSort={onSort}>{tr("Date")}</SortTh>
+                {hasFy&&<SortTh k="fy" sort={sort} onSort={onSort}>{tr("Financial year")}</SortTh>}
                 <SortTh k="no" sort={sort} onSort={onSort}>{tr("No")}</SortTh>
                 <SortTh k="party" sort={sort} onSort={onSort}>{isRec?tr('Supplier'):tr('Customer')}</SortTh>
                 {type==='po'&&<SortTh k="project" sort={sort} onSort={onSort}>{tr("Project")}</SortTh>}
@@ -582,6 +586,7 @@ function AppOfficial({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenProf
                 <tr key={d.id} className={bulk.has(d.id)?'is-sel':''} style={{cursor:'pointer'}} onClick={()=>setQuickView(d)}>
                   <SelTd bulk={bulk} id={d.id}/>
                   <td style={{color:'var(--g500)',fontSize:12}}>{fmtD(d.date)}</td>
+                  {hasFy&&<FyTd date={d.date}/>}
                   <td><span style={{fontFamily:'Inter',fontSize:11}}>{d.number||'—'}</span></td>
                   <td>{isRec?d.supplier:(d&&d.client&&d.client.name)||'—'}</td>
                   {type==='po'&&<td style={{color:'var(--g500)',fontSize:11}}>{d.project||'—'}{d.sourceRef&&<div style={{fontSize:10,color:'var(--g400)',marginTop:1}}>{tr("from {0}", d.sourceRef)}</div>}</td>}
@@ -1221,30 +1226,35 @@ function CategoryModal({cat,cats,onSave,onCancel}){
 }
 function CategoryTransactions({categoryBrowse,entries,onBack,onOpen}){
   const[q,setQ]=useState('');
+  const[fy,setFy]=useState('');
   const{direction,mainName,names}=categoryBrowse;
   const sign=e=>direction==='in'?-e.amount:e.amount;
   const rows=catEntries(entries,direction,names);
   const{sort,onSort}=useSort();
   const ql=q.trim().toLowerCase();
-  const filtered=sortRows(rows.filter(e=>!ql||[e.ref,e.details,e.account.name].some(x=>(x||'').toLowerCase().includes(ql))),sort,
-    {date:e=>e.date,no:e=>e.ref,desc:e=>e.details,cat:e=>e.account.name,amount:sign});
+  const filtered=sortRows(rows.filter(e=>inFy(e.date,fy)&&(!ql||[e.ref,e.details,e.account.name].some(x=>(x||'').toLowerCase().includes(ql)))),sort,
+    {date:e=>e.date,fy:e=>e.date,no:e=>e.ref,desc:e=>e.details,cat:e=>e.account.name,amount:sign});
   const totals=filtered.reduce((acc,e)=>{acc[e.cur]=r2((acc[e.cur]||0)+sign(e));return acc;},{});
   const totalTxt=Object.entries(totals).map(([c,amt])=>curFmt(c,amt)).join(' · ');
   return(<div className="content">
     <FormHeader parent={direction==='out'?'off_expenses':'off_incomes'} onBack={onBack} title={<>{mainName}</>} meta={<>{filtered.length>0&&<span style={{fontSize:13,fontWeight:700,color:'var(--g600)'}}>{totalTxt}</span>}</>}/>
-    <ListTools q={q} onQ={setQ} placeholder={tr("Search reference, details...")} onExport={()=>exportExcel([['Date','Reference','Details','Category','Currency','Amount','GBP'],...filtered.map(e=>[e.date||'',e.ref,e.details,e.account.name,e.cur,sign(e),e.gbp==null?'':(direction==='in'?-e.gbp:e.gbp)])],`${mainName.toLowerCase().replace(/[^a-z0-9]+/g,'-')}-entries`)}/>
-    <div className="tcard"><table className="dt dt-fit" data-grow="3">
+    <ListTools q={q} onQ={setQ} placeholder={tr("Search reference, details...")} active={fy?1:0} onClear={()=>setFy('')} onExport={()=>exportExcel([['Date','Financial Year','Reference','Details','Category','Currency','Amount','GBP'],...filtered.map(e=>[e.date||'',fyLabel(e.date),e.ref,e.details,e.account.name,e.cur,sign(e),e.gbp==null?'':(direction==='in'?-e.gbp:e.gbp)])],`${mainName.toLowerCase().replace(/[^a-z0-9]+/g,'-')}-entries`)}>
+      <FyFilter value={fy} onChange={setFy} dates={rows.map(e=>e.date)}/>
+    </ListTools>
+    <div className="tcard"><table className="dt dt-fit" data-grow="4">
       <thead><tr>
         <SortTh k="date" sort={sort} onSort={onSort}>{tr("Date")}</SortTh>
+        <SortTh k="fy" sort={sort} onSort={onSort}>{tr("Financial year")}</SortTh>
         <SortTh k="no" sort={sort} onSort={onSort}>{tr("Reference")}</SortTh>
         <SortTh k="desc" sort={sort} onSort={onSort}>{tr("Details")}</SortTh>
         {names.length>1&&<SortTh k="cat" sort={sort} onSort={onSort}>{tr("Category")}</SortTh>}
         <SortTh k="amount" sort={sort} onSort={onSort} className="tar">{tr("Amount")}</SortTh>
         <th>{tr("Actions")}</th>
       </tr></thead>
-      <tbody>{filtered.length===0?<tr><td colSpan={6}><div className="empty"><div className="empty-t">{tr("Nothing booked to this category yet")}</div></div></td></tr>:filtered.map(e=>(
+      <tbody>{filtered.length===0?<tr><td colSpan={7}><div className="empty"><div className="empty-t">{rows.length?tr('No items match the filter'):tr("Nothing booked to this category yet")}</div></div></td></tr>:filtered.map(e=>(
         <tr key={e.id}>
           <td style={{color:'var(--g500)',fontSize:12}}>{fmtD(e.date)}</td>
+          <FyTd date={e.date}/>
           <td style={{fontWeight:500,whiteSpace:'nowrap'}}>{e.ref}</td>
           <td>{e.details||'—'}</td>
           {names.length>1&&<td style={{color:'var(--g600)',fontSize:12}}>{e.account.name}</td>}
@@ -1529,8 +1539,9 @@ function OffBankLedger({account,banks,transactions,onBack,onNew,onExchange,onEdi
   const[q,setQ]=useState('');
   const[dateFrom,setDateFrom]=useState('');
   const[dateTo,setDateTo]=useState('');
+  const[fy,setFy]=useState('');
   const{sort,onSort}=useSort();
-  const {pg,ps,setPg,setPs}=usePagination(JSON.stringify({q,dateFrom,dateTo,sort}));
+  const {pg,ps,setPg,setPs}=usePagination(JSON.stringify({q,dateFrom,dateTo,fy,sort}));
 
   const openingEntry={id:'__opening__',date:account.openingBalanceDate||'',description:'Opening Balance',category:null,reference:'',linkedDoc:null,type:'in',amount:+(account.openingBalance||0),isOpening:true};
   // Same date + reference order as the default table view, so the running balance reads cleanly top to bottom
@@ -1562,6 +1573,7 @@ function OffBankLedger({account,banks,transactions,onBack,onNew,onExchange,onEdi
     if(q&&![fxTitle(t),t.reference,t.category,t.contactName].some(x=>(x||'').toLowerCase().includes(q.toLowerCase())))return false;
     if(dateFrom&&t.date<dateFrom)return false;
     if(dateTo&&t.date>dateTo)return false;
+    if(!inFy(t.date,fy))return false;
     return true;
   });
   const totalIn=filtered.filter(t=>!t.isOpening).reduce((s,t)=>s+(t.type==='in'?+t.amount:0),0);
@@ -1577,7 +1589,7 @@ function OffBankLedger({account,banks,transactions,onBack,onNew,onExchange,onEdi
     return al.length?al.map(x=>x.number).filter(Boolean).join(', ')||null:null; // document numbers alone are enough
   };
   // Fed newest-first so rows with equal keys keep the reverse-chronological order the balances were built in
-  const shown=sortRows([...filtered].reverse(),sort,{date:t=>t.date,no:t=>t.reference,contact:t=>t.contactName,desc:fxTitle,
+  const shown=sortRows([...filtered].reverse(),sort,{date:t=>t.date,fy:t=>t.date,no:t=>t.reference,contact:t=>t.contactName,desc:fxTitle,
     category:t=>isFx(t)?'Currency Exchange':t.category,linked:linkLabel,in:t=>t.type==='in'?+t.amount:0,out:t=>t.type==='out'?+t.amount:0,balance:t=>t.balance});
 
   return(<div className="content">
@@ -1585,15 +1597,17 @@ function OffBankLedger({account,banks,transactions,onBack,onNew,onExchange,onEdi
       {(banks||[]).length>1&&<Btn v="bgh bsm" onClick={onExchange}><Ico n="convert"/>{tr("Exchange")}</Btn>}
       <Btn v="bp bsm" onClick={onNew}><Ico n="plus"/>{tr("New Transaction")}</Btn>
     </FormHeader>
-    <ListTools q={q} onQ={setQ} placeholder={tr("Search description, reference...")} active={[dateFrom,dateTo].filter(Boolean).length} onClear={()=>{setDateFrom('');setDateTo('');}}
+    <ListTools q={q} onQ={setQ} placeholder={tr("Search description, reference...")} active={[dateFrom,dateTo,fy].filter(Boolean).length} onClear={()=>{setDateFrom('');setDateTo('');setFy('');}}
       extra={filtered.length>0&&<span className="lt-note">{tr("In: {0}{1} · Out: {2}{3}", curSym, fmt(totalIn), curSym, fmt(totalOut))}</span>}
-      onExport={()=>exportExcel([['Date','Contact','Description','Category','Linked','In','Out','Balance'],...filtered.map(t=>[t.date||'',t.contactName||'',isFx(t)?`${fxTitle(t)} (${fxDetail(t.fx)}; ${t.type==='out'?'received':'sold'} ${fxCounter(t)})`:isXpay(t)?`${t.description||''} (${xpayAmt(t)}; ${xpayDetail(t)})`:(t.description||''),isFx(t)?'Currency Exchange':(t.category||''),linkLabel(t)||'',t.type==='in'?+t.amount:'',t.type==='out'?+t.amount:'',t.balance])],`bank-${(account.accountName||'account').toLowerCase().replace(/[^a-z0-9]+/g,'-')}`)}>
+      onExport={()=>exportExcel([['Date','Financial Year','Contact','Description','Category','Linked','In','Out','Balance'],...filtered.map(t=>[t.date||'',fyLabel(t.date),t.contactName||'',isFx(t)?`${fxTitle(t)} (${fxDetail(t.fx)}; ${t.type==='out'?'received':'sold'} ${fxCounter(t)})`:isXpay(t)?`${t.description||''} (${xpayAmt(t)}; ${xpayDetail(t)})`:(t.description||''),isFx(t)?'Currency Exchange':(t.category||''),linkLabel(t)||'',t.type==='in'?+t.amount:'',t.type==='out'?+t.amount:'',t.balance])],`bank-${(account.accountName||'account').toLowerCase().replace(/[^a-z0-9]+/g,'-')}`)}>
+      <FyFilter value={fy} onChange={setFy} dates={transactions.map(t=>t.date)}/>
       <FilterField label={tr("From")}><input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)}/></FilterField>
       <FilterField label={tr("To")}><input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)}/></FilterField>
     </ListTools>
-    <div className="tcard"><table className="dt dt-fit" data-grow="3">
+    <div className="tcard"><table className="dt dt-fit" data-grow="4">
       <thead><tr>
         <SortTh k="date" sort={sort} onSort={onSort}>{tr("Date")}</SortTh>
+        <SortTh k="fy" sort={sort} onSort={onSort}>{tr("Financial year")}</SortTh>
         <SortTh k="contact" sort={sort} onSort={onSort}>{tr("Contact")}</SortTh>
         <SortTh k="desc" sort={sort} onSort={onSort}>{tr("Description")}</SortTh>
         <SortTh k="category" sort={sort} onSort={onSort}>{tr("Category")}</SortTh>
@@ -1603,9 +1617,10 @@ function OffBankLedger({account,banks,transactions,onBack,onNew,onExchange,onEdi
         <SortTh k="balance" sort={sort} onSort={onSort} className="tar">{tr("Balance")}</SortTh>
         <th>{tr("Actions")}</th>
       </tr></thead>
-      <tbody>{filtered.length===0?<tr><td colSpan={9}><div className="empty"><div className="empty-t">{tr("No transactions yet")}</div></div></td></tr>:shown.slice((pg-1)*ps,pg*ps).map(t=>(
+      <tbody>{filtered.length===0?<tr><td colSpan={10}><div className="empty"><div className="empty-t">{tr("No transactions yet")}</div></div></td></tr>:shown.slice((pg-1)*ps,pg*ps).map(t=>(
         <tr key={t.id}>
           <td style={{color:'var(--g500)',fontSize:12}}>{fmtD(t.date)||'—'}</td>
+          <FyTd date={t.date}/>
           <td style={{fontWeight:500,color:'var(--g800)'}}>{t.contactName||<span style={{color:'var(--g300)'}}>—</span>}</td>
           <td style={t.isOpening?{fontWeight:600,color:'var(--g700)'}:undefined}>{fxTitle(t)||'—'}{isFx(t)&&<div className="fx-sub">{fxDetail(t.fx)}</div>}{isXpay(t)&&<div className="fx-sub">{xpayDetail(t)}</div>}</td>
           <td>{isFx(t)?<span className="fx-badge">{tr("FX")}</span>:t.category?<span style={{background:'var(--purplel)',color:'var(--purple)',padding:'2px 7px',borderRadius:10,fontSize:11,fontWeight:600}}>{t.category}</span>:'—'}</td>
@@ -1932,23 +1947,25 @@ function OffFxForm({fx:init,banks,cats,accountBalance,onSave,onCancel,onList,dir
 function OffJrnList({jrn,bankTx,onEdit,onDelete,onDeleteMany}){
   const[q,setQ]=useState('');
   const[kindF,setKindF]=useState('');
+  const[fy,setFy]=useState('');
   const{sort,onSort}=useSort();
-  const {pg,ps,setPg,setPs}=usePagination(q+'|'+kindF+JSON.stringify(sort));
+  const {pg,ps,setPg,setPs}=usePagination(q+'|'+kindF+'|'+fy+JSON.stringify(sort));
   const paid=allocatedByDoc(bankTx);
   const open=j=>j.contactId?r2(jrnTotal(j)-(paid[docKey('jrn',j.id)]||0)):0;
   const ql=q.trim().toLowerCase();
   const kindLbl=k=>k==='debit'?tr('Debit Voucher'):tr('Credit Voucher');
-  const rows=sortRows([...jrn].reverse().filter(j=>(!kindF||(j.kind||'credit')===kindF)&&(!ql||[j.number,j.contactName,j.notes,...(j.lines||[]).map(l=>(l.category||'')+' '+(l.desc||''))].some(x=>(x||'').toLowerCase().includes(ql)))),sort,
-    {date:j=>j.date,no:j=>j.number,kind:j=>j.kind,contact:j=>j.contactName,amount:jrnTotal,open});
-  const exportRows=list=>exportExcel([['Date','Number','Type','Contact','Expense','Description','Currency','Amount'],
-    ...list.flatMap(j=>(j.lines||[]).map(l=>[j.date||'',j.number||'',j.kind==='debit'?'Debit Voucher':'Credit Voucher',j.contactName||'',l.category||'',l.desc||'',j.currency||'GBP',+l.amount||0]))],'vouchers');
+  const rows=sortRows([...jrn].reverse().filter(j=>(!kindF||(j.kind||'credit')===kindF)&&inFy(j.date,fy)&&(!ql||[j.number,j.contactName,j.notes,...(j.lines||[]).map(l=>(l.category||'')+' '+(l.desc||''))].some(x=>(x||'').toLowerCase().includes(ql)))),sort,
+    {date:j=>j.date,fy:j=>j.date,no:j=>j.number,kind:j=>j.kind,contact:j=>j.contactName,amount:jrnTotal,open});
+  const exportRows=list=>exportExcel([['Date','Financial Year','Number','Type','Contact','Expense','Description','Currency','Amount'],
+    ...list.flatMap(j=>(j.lines||[]).map(l=>[j.date||'',fyLabel(j.date),j.number||'',j.kind==='debit'?'Debit Voucher':'Credit Voucher',j.contactName||'',l.category||'',l.desc||'',j.currency||'GBP',+l.amount||0]))],'vouchers');
   const bulk=useBulkSelect(rows.map(j=>j.id));
   const picked=rows.filter(j=>bulk.has(j.id));
   const bulkDelete=()=>askGlobalConfirm(tr('Delete {0} selected documents?',picked.length),{confirmLabel:tr('Delete'),cancelLabel:tr('Cancel')}).then(ok=>{
     if(!ok)return;onDeleteMany(new Set(picked.map(j=>j.id)));bulk.clear();
   });
   return(<div className="content">
-    <ListTools q={q} onQ={setQ} placeholder={tr("Search...")} active={kindF?1:0} onClear={()=>setKindF('')} onExport={()=>exportRows(rows)}>
+    <ListTools q={q} onQ={setQ} placeholder={tr("Search...")} active={[kindF,fy].filter(Boolean).length} onClear={()=>{setKindF('');setFy('');}} onExport={()=>exportRows(rows)}>
+      <FyFilter value={fy} onChange={setFy} dates={jrn.map(j=>j.date)}/>
       <FilterField label={tr("Type")}><select value={kindF} onChange={e=>setKindF(e.target.value)}><option value="">{tr("All types")}</option><option value="credit">{tr("Credit Voucher")}</option><option value="debit">{tr("Debit Voucher")}</option></select></FilterField>
     </ListTools>
     <BulkBar bulk={bulk}>
@@ -1957,10 +1974,11 @@ function OffJrnList({jrn,bankTx,onEdit,onDelete,onDeleteMany}){
     </BulkBar>
     {rows.length===0?<div className="tcard"><div className="empty"><Ico n="clipboard" size={38}/><div className="empty-t">{jrn.length?tr('No items match the filter'):tr('No vouchers yet')}</div>
       {!jrn.length&&<div className="empty-s">{tr('A credit voucher records an amount we owe a contact (e.g. a monthly salary), a debit voucher an amount the contact owes us. Each line is booked to an expense.')}</div>}</div></div>:(
-    <div className="tcard"><table className="dt dt-fit" data-grow="5">
+    <div className="tcard"><table className="dt dt-fit" data-grow="6">
       <thead><tr>
         <SelTh bulk={bulk}/>
         <SortTh k="date" sort={sort} onSort={onSort}>{tr("Date")}</SortTh>
+        <SortTh k="fy" sort={sort} onSort={onSort}>{tr("Financial year")}</SortTh>
         <SortTh k="no" sort={sort} onSort={onSort}>{tr("No")}</SortTh>
         <SortTh k="kind" sort={sort} onSort={onSort}>{tr("Type")}</SortTh>
         <SortTh k="contact" sort={sort} onSort={onSort}>{tr("Contact")}</SortTh>
@@ -1973,6 +1991,7 @@ function OffJrnList({jrn,bankTx,onEdit,onDelete,onDeleteMany}){
         <tr key={j.id} className={'ct-row'+(bulk.has(j.id)?' is-sel':'')} onClick={()=>onEdit(j)}>
           <SelTd bulk={bulk} id={j.id}/>
           <td style={{color:'var(--g500)',fontSize:12}}>{fmtD(j.date)||'—'}</td>
+          <FyTd date={j.date}/>
           <td style={{fontWeight:600}}>{j.number||'—'}</td>
           <td><span className={`ct-kind ct-k-${j.kind==='debit'?'jdebit':'jcredit'}`}>{kindLbl(j.kind)}</span></td>
           <td>{j.contactId?(j.contactName||'—'):<span style={{color:'var(--g400)'}}>{tr("No contact")}</span>}</td>
@@ -2138,6 +2157,16 @@ const ledgerEntries=({inv,rec,jrn,bankTx,banks,expCats,pfx={}})=>{
 // UK financial year: 1 March to the last day of February
 const fyStartOf=date=>{const[y,m]=(date||td()).split('-').map(Number);return `${m>=3?y:y-1}-03-01`;};
 const fyEndOf=start=>{const y=+start.slice(0,4)+1;const leap=(y%4===0&&y%100!==0)||y%400===0;return `${y}-02-${leap?29:28}`;};
+// Financial year column / filter on the lists that feed the reports: "2024/25" for 15/02/2025, the same years as the reports
+const fyLabel=date=>{if(!date)return '';const y=+fyStartOf(date).slice(0,4);return `${y}/${String(y+1).slice(2)}`;};
+const inFy=(date,fy)=>!fy||(!!date&&fyStartOf(date)===fy);
+function FyFilter({value,onChange,dates}){
+  const years=[...new Set(dates.filter(Boolean).map(fyStartOf))].sort().reverse();
+  return <FilterField label={tr("Financial year")}><select value={value} onChange={e=>onChange(e.target.value)}>
+    <option value="">{tr("All years")}</option>{years.map(y=><option key={y} value={y}>{fyLabel(y)}</option>)}
+  </select></FilterField>;
+}
+const FyTd=({date})=><td style={{color:'var(--g500)',fontSize:12,whiteSpace:'nowrap'}}>{fyLabel(date)||'—'}</td>;
 const dayBefore=d=>{const x=new Date(d+'T00:00:00Z');x.setUTCDate(x.getUTCDate()-1);return x.toISOString().slice(0,10);};
 const shortD=d=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(d||'');return m?`${m[3]}/${m[2]}/${m[1].slice(2)}`:(d||'');};
 
