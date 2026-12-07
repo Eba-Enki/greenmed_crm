@@ -238,14 +238,22 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
   // or deleted drafts never leave gaps. A number that doesn't start with the current prefix was
   // typed by hand and is kept as is.
   const docPfx=k=>(co[k+'Pfx']||'').trim()||DEF_CO[k+'Pfx'];
+  // A quotation number typed by hand (manualNo) stays out of the series even when it starts with the prefix,
+  // and so do its revisions (they share its base)
+  const sqBase=q=>(q.base||q.number||'').replace(/\.R\d+$/,'');
   const usedDocNums={
-    sq:()=>salesQuotes.map(q=>(q.base||q.number||'').replace(/\.R\d+$/,'')),
+    sq:()=>{const hand=new Set(salesQuotes.filter(q=>q.manualNo).map(sqBase));return salesQuotes.map(sqBase).filter(b=>!hand.has(b));},
     si:()=>salesInvoices.map(d=>d.number),
     po:()=>purchaseOrders.map(d=>d.number),
     ce:()=>costEsts.map(d=>d.number),
     prj:()=>projects.map(p=>p.number),
   };
-  const docNum=k=>nextDocNum(docPfx(k),co[k+'Start'],usedDocNums[k]());
+  const docNum=k=>{
+    let n=nextDocNum(docPfx(k),co[k+'Start'],usedDocNums[k]());
+    // Skip a number a hand-typed quotation already holds
+    if(k==='sq'){const taken=new Set(salesQuotes.map(q=>sqBase(q).toUpperCase()));while(taken.has(n.toUpperCase()))n=nextDocNum(docPfx(k),co[k+'Start'],[n]);}
+    return n;
+  };
   const isAutoNum=(k,num)=>!num||num.startsWith(docPfx(k));
 
   // ── SALES QUOTATION LOGIC ──
@@ -254,7 +262,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
   // items carry invoicedQty (tracked per item)
   const assignQuoteNumber=(q)=>{
     // A hand-typed number becomes its own base so the quote list can group its revisions
-    if(!isAutoNum('sq',q.number))return q.base?q:{...q,base:q.number};
+    if(q.manualNo||!isAutoNum('sq',q.number))return q.base?q:{...q,base:q.number};
     // Revisions keep the base of the quote they revise
     if(q.base)return{...q,number:genQuoteNum(q.base,q.rev||0)};
     const base=docNum('sq');
@@ -1066,6 +1074,20 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
     const fileRef=useRef();
     const savedQ={...q,items};
     const isLocked=q.locked&&!q._unlock;
+    // A new quotation (not a revision or a transferred one) can take a hand-typed number: unlocking the
+    // field marks it manualNo, locking it again brings back the automatic number
+    const canTypeNo=!q.id&&!q.base;
+    const typingNo=canTypeNo&&!!q.manualNo;
+    const toggleNoLock=()=>setQ(d=>d.manualNo?{...d,manualNo:false,number:docNum('sq')}:{...d,manualNo:true});
+    const trySave=()=>{
+      if(!typingNo){onSave(savedQ);return;}
+      const n=(q.number||'').trim();
+      if(!n){uiAlert(tr('Enter the quote number'));return;}
+      if(/\.R\d+$/i.test(n)){uiAlert(tr('A quote number cannot end in .R and a number — revisions add that themselves.'));return;}
+      const N=n.toUpperCase();
+      if(salesQuotes.some(x=>(x.number||'').toUpperCase()===N||(x.base||'').toUpperCase()===N)){uiAlert(tr('Quote number {0} is already used by another quotation.',n));return;}
+      onSave({...savedQ,number:n});
+    };
     const _initStr=useRef(JSON.stringify({...init,items:init.items||[]}));
     const _isDirty=()=>JSON.stringify({...q,items})!==_initStr.current;
     const _handleCancel=()=>{if(!isLocked&&_isDirty())askUnsaved().then(ok=>{if(ok)onCancel();});else onCancel();};
@@ -1197,7 +1219,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
           {q.rev>0&&<span className="rev-badge" style={{marginLeft:10}}>{tr("Revision {0}", q.rev)}</span>}</>}>
         <Btn v="bgh bsm" onClick={()=>{setCur({...savedQ});go('sales_quote_preview','sales_quote_form')}}><Ico n="eye"/>{tr("Preview")}</Btn>
         <Btn v="bgh bsm" onClick={()=>savePDF(savedQ,co,'sales_quote',FULL_BANK)}><Ico n="dl"/>{tr("PDF")}</Btn>
-        <Btn v="bp bsm" onClick={()=>onSave(savedQ)}>{tr("Save Quotation")}</Btn>
+        <Btn v="bp bsm" onClick={trySave}>{tr("Save Quotation")}</Btn>
       </FormHeader>
       {q.ce&&costEsts.some(d=>d.id===q.ce.id)&&<div className="mt-banner">{q.status==='draft'
         ?tr("From approximate cost {0}. Transferring it again replaces the items of this draft.",q.ce.number)
@@ -1209,7 +1231,10 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
         </div>
         <div className="fc-body">
         <div className="fg g4">
-          <Fld label={tr("Quote No")}><input value={q.number} readOnly className="fi" style={{fontFamily:'monospace',fontWeight:700}}/></Fld>
+          <Fld label={tr("Quote No")}><div style={{display:'flex',gap:6}}>
+            <input value={q.number||''} onChange={e=>set('number',e.target.value)} readOnly={!typingNo} className="fi" style={{fontFamily:'monospace',fontWeight:700,flex:1,minWidth:0}}/>
+            {canTypeNo&&<Btn v="bgh bsm" onClick={toggleNoLock} title={q.manualNo?tr('Use the automatic number'):tr('Unlock to type a different number')} aria-label={q.manualNo?tr('Use the automatic number'):tr('Unlock to type a different number')} style={{padding:'0 9px',flexShrink:0}}><Ico n={q.manualNo?'unlock':'lock'} size={13}/></Btn>}
+          </div></Fld>
           <Fld label={tr("Date")}><input type="date" value={q.date||''} onChange={e=>set('date',e.target.value)} className="fi" disabled={isLocked}/></Fld>
           <Fld label={tr("Valid Until")}><input type="date" value={q.validUntil||addD(30)} onChange={e=>set('validUntil',e.target.value)} className="fi" disabled={isLocked}/></Fld>
           <Fld label={tr("Currency")}><select value={q.currency||'GBP'} onChange={e=>set('currency',e.target.value)} className="fi" disabled={isLocked}>{Object.entries(CURR).map(([c,s])=><option key={c} value={c}>{c} ({s})</option>)}</select></Fld>
@@ -1418,7 +1443,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
       {isLocked&&<div className="alert-red" style={{marginBottom:14}}><Ico n="lock" size={14}/> {tr("This quotation is locked. To make changes, click \"New Revision\" from the list.")}</div>}
       <div style={{position:'sticky',bottom:0,background:'var(--white)',borderTop:'2px solid var(--g200)',padding:'16px 0',marginTop:'20px',display:'flex',justifyContent:'flex-end',gap:10,zIndex:50,boxShadow:'0 -4px 12px rgba(0,0,0,.06)'}}>
         <Btn v="bgh bsm" onClick={onCancel}>{tr("Cancel")}</Btn>
-        <Btn v="bp bsm" onClick={()=>onSave(savedQ)} disabled={isLocked}>{tr("Save Quotation")}</Btn>
+        <Btn v="bp bsm" onClick={trySave} disabled={isLocked}>{tr("Save Quotation")}</Btn>
       </div>
       {previewQuote&&<DocQuickModal doc={previewQuote} co={co} docType="sales_quote" pdfOpts={FULL_BANK} onClose={()=>setPreviewQuote(null)}/>}
       {poolTip&&<div style={{position:'fixed',left:poolTip.x,top:poolTip.y-10,transform:'translateX(-50%) translateY(-100%)',background:'#1e293b',color:'#f1f5f9',padding:'10px 14px',borderRadius:9,maxWidth:420,width:'max-content',fontSize:13,lineHeight:1.6,zIndex:99999,pointerEvents:'none',boxShadow:'0 8px 24px rgba(0,0,0,.28)',wordBreak:'break-word'}}>≈ {poolTip.text}<div style={{position:'absolute',top:'100%',left:'50%',transform:'translateX(-50%)',border:'6px solid transparent',borderTopColor:'#1e293b'}}/></div>}
