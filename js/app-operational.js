@@ -243,7 +243,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
   const sqBase=q=>(q.base||q.number||'').replace(/\.R\d+$/,'');
   const usedDocNums={
     sq:()=>{const hand=new Set(salesQuotes.filter(q=>q.manualNo).map(sqBase));return salesQuotes.map(sqBase).filter(b=>!hand.has(b));},
-    si:()=>salesInvoices.map(d=>d.number),
+    si:()=>salesInvoices.filter(d=>!d.manualNo).map(d=>d.number), // like quotations, typed numbers stay out of the series
     po:()=>purchaseOrders.map(d=>d.number),
     ce:()=>costEsts.map(d=>d.number),
     prj:()=>projects.map(p=>p.number),
@@ -251,7 +251,8 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
   const docNum=k=>{
     let n=nextDocNum(docPfx(k),co[k+'Start'],usedDocNums[k]());
     // Skip a number a hand-typed quotation already holds
-    if(k==='sq'){const taken=new Set(salesQuotes.map(q=>sqBase(q).toUpperCase()));while(taken.has(n.toUpperCase()))n=nextDocNum(docPfx(k),co[k+'Start'],[n]);}
+    const held=k==='sq'?salesQuotes.map(sqBase):k==='si'?salesInvoices.map(d=>d.number||''):null;
+    if(held){const taken=new Set(held.map(x=>x.toUpperCase()));while(taken.has(n.toUpperCase()))n=nextDocNum(docPfx(k),co[k+'Start'],[n]);}
     return n;
   };
   const isAutoNum=(k,num)=>!num||num.startsWith(docPfx(k));
@@ -273,6 +274,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
     return{id:null,base,rev,number:num,date:td(),validUntil:addD(30),
       currency:(fromQuote&&fromQuote.currency)||'GBP',
       status:'draft',locked:false,
+      ...(isServiceQ(fromQuote)?{kind:'service'}:{}), // a revision keeps its quotation's type
       project:(fromQuote&&fromQuote.project)||'',
       projectNumber:(fromQuote&&fromQuote.projectNumber)||'',
       client:(fromQuote&&fromQuote.client)?{...fromQuote.client}:{name:'',company:'',address:'',email:'',phone:'',ref:''},
@@ -358,7 +360,10 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
 
   // What is still to invoice on a quote. Invoices count per quotation line across every revision of the group (lines
   // keep their key across revisions), so a revision of a partly invoiced quote only offers what is left.
-  const invoicedByKey=(base,invs=salesInvoices,quotes=salesQuotes)=>{
+  // A service quotation (kind 'service', chosen in its header) is invoiced by amount: each of its lines can be
+  // invoiced in parts (11,000 of 27,500) until its total is reached. A goods quotation is invoiced by quantity.
+  const isServiceQ=q=>!!q&&q.kind==='service';
+  const invoicedByKey=(base,invs=salesInvoices,quotes=salesQuotes,byAmount=false)=>{
     const byId={};quotes.forEach(q=>{byId[q.id]=q;});
     const m={};
     invs.forEach(si=>{
@@ -367,16 +372,24 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
       (si.items||[]).forEach(ii=>{
         const line=(sq.items||[]).find(i=>i.id===ii.quoteItemId);
         const k=line?sqItemKey(line):ii.quoteItemKey;
-        if(k)m[k]=(m[k]||0)+(+(ii.qty||0));
+        if(k)m[k]=(m[k]||0)+(byAmount?lt(ii):+(ii.qty||0));
       });
     });
     return m;
   };
-  const getQuoteRemainingItems=(q,invs=salesInvoices,quotes=salesQuotes)=>{
-    const done=invoicedByKey(sqBaseOf(q),invs,quotes);
-    return(q.items||[]).map(it=>{const invoiced=done[sqItemKey(it)]||0;return{...it,invoicedQty:invoiced,remainingQty:+(it.qty||0)-invoiced};})
-      .filter(it=>it.remainingQty>0);
+  // Every line with what is left of it (remainingQty, and remainingAmt in the quote's currency); `all` keeps the
+  // lines with nothing left too
+  const quoteRemaining=(q,invs=salesInvoices,quotes=salesQuotes,all=false)=>{
+    const svc=isServiceQ(q);
+    const done=invoicedByKey(sqBaseOf(q),invs,quotes,svc);
+    return(q.items||[]).map(it=>{
+      const invoiced=done[sqItemKey(it)]||0;
+      if(svc){const rem=Math.round((lt(it)-invoiced)*100)/100;return{...it,invoicedAmt:invoiced,remainingAmt:rem,remainingQty:rem>0.005?+(it.qty||0):0};}
+      const remQ=+(it.qty||0)-invoiced;
+      return{...it,invoicedQty:invoiced,remainingQty:remQ,remainingAmt:remQ*(+(it.price||0))};
+    }).filter(it=>all||(svc?it.remainingAmt>0.005:it.remainingQty>0));
   };
+  const getQuoteRemainingItems=(q,invs=salesInvoices,quotes=salesQuotes)=>quoteRemaining(q,invs,quotes);
   // An approved quote closes once every line is invoiced and opens again when an invoice is removed or reduced
   const syncQuoteStatuses=(quotes,invs)=>{
     let changed=false;
@@ -398,14 +411,17 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
   const mkSalesInvoice=(q)=>{
     const num=docNum('si');
     const remaining=getQuoteRemainingItems(q);
-    return{id:null,number:num,quoteId:q.id,quoteNum:q.number,date:td(),terms:'Due on Receipt',currency:q.currency||'GBP',bankId:q.bankId==='none'?'':q.bankId||'',status:'draft',project:q.project||'',projectNumber:q.projectNumber||'',client:{...q.client},shipToEnabled:q.shipToEnabled||false,shipTo:q.shipTo?{...q.shipTo}:{company:'',contact:'',email:'',phone:'',address:''},items:remaining.map(it=>({id:uid(),quoteItemId:it.id,quoteItemKey:sqItemKey(it),item:it.item,desc:it.desc,unit:it.unit,price:it.price,qty:String(it.remainingQty),maxQty:it.remainingQty})),notes:q.notes||''};
+    // A service line comes over as one amount: what is left of it
+    const svcLine=it=>isServiceQ(q)?{qty:'1',price:String(it.remainingAmt)}:{};
+    return{id:null,number:num,quoteId:q.id,quoteNum:q.number,date:td(),terms:'Due on Receipt',currency:q.currency||'GBP',bankId:q.bankId==='none'?'':q.bankId||'',status:'draft',project:q.project||'',projectNumber:q.projectNumber||'',client:{...q.client},shipToEnabled:q.shipToEnabled||false,shipTo:q.shipTo?{...q.shipTo}:{company:'',contact:'',email:'',phone:'',address:''},items:remaining.map(it=>({id:uid(),quoteItemId:it.id,quoteItemKey:sqItemKey(it),item:it.item,desc:it.desc,unit:it.unit,price:it.price,qty:String(it.remainingQty),maxQty:it.remainingQty,...svcLine(it)})),notes:q.notes||''};
   };
   const assignInvoiceNumber=(si)=>{
-    return isAutoNum('si',si.number)?{...si,number:docNum('si')}:si;
+    return !si.manualNo&&isAutoNum('si',si.number)?{...si,number:docNum('si')}:si;
   };
 
   const handleSaveSI=si0=>{
-    const si=addrCaseDoc(si0);
+    // _pct is the percentage typed on a service line while editing; the amount (price) is what is kept
+    const si=addrCaseDoc({...si0,items:(si0.items||[]).map(({_pct,...it})=>it)});
     const fresh=!si.id;
     const numbered=fresh?assignInvoiceNumber(si):si;
     const saved={...numbered,id:numbered.id||uid()};
@@ -478,6 +494,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
     salesQuotes.filter(q=>q.status!=='draft').forEach(q=>{const b=sqBaseOf(q);(groups[b]=groups[b]||[]).push(q);});
     Object.values(groups).forEach(revs=>{
       const sorted=[...revs].sort((a,b)=>(a.rev||0)-(b.rev||0)),q=sorted[sorted.length-1];
+      if(isServiceQ(q))return; // services are not products
       (q.items||[]).forEach(it=>{
         const k=sqItemKey(it),prev=[];
         sorted.slice(0,-1).forEach(o=>{
@@ -517,6 +534,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
     const rows=Object.entries(groups).filter(([,revs])=>revs.some(q=>q.status!=='draft')).flatMap(([base,revs])=>{
       // the latest revision that went to the customer; a draft revision in progress does not change the pool yet
       const q=revs.filter(x=>x.status!=='draft').reduce((a,x)=>(x.rev||0)>(a.rev||0)?x:a);
+      if(isServiceQ(q))return[]; // a service quotation stays out of the Product Pool
       return(q.items||[]).filter(it=>it.desc).map(it=>{
         const id=poolKey(base,it);
         const manual=manualPP(purchasePrices[id]);
@@ -888,12 +906,12 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
 
   // Sales Quotes List
   function SalesQuotesList(){
-    const[fs,setFs]=useState({q:'',s:'',dateFrom:'',dateTo:''});
+    const[fs,setFs]=useState({q:'',s:'',k:'',dateFrom:'',dateTo:''});
     const{sort,onSort}=useSort();
     const[expandedGroups,setExpandedGroups]=useState(new Set());
     const[quickView,setQuickView]=useState(null);
     const[remTip,setRemTip]=useState(null);
-    const hasFilter=fs.q||fs.s||fs.dateFrom||fs.dateTo;
+    const hasFilter=fs.q||fs.s||fs.k||fs.dateFrom||fs.dateTo;
     const {pg,ps,setPg,setPs}=usePagination(JSON.stringify(fs)+JSON.stringify(sort));
     const toggleGroup=(base)=>{setExpandedGroups(prev=>{const next=new Set(prev);if(next.has(base))next.delete(base);else next.add(base);return next;});};
     const matchesFilter=(q)=>{
@@ -901,6 +919,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
       const contact=(q.client&&q.client.contact)||'';
       if(fs.q&&![company,contact,q.number].some(x=>x.toLowerCase().includes(fs.q.toLowerCase())))return false;
       if(fs.s&&q.status!==fs.s)return false;
+      if(fs.k&&(isServiceQ(q)?'service':'goods')!==fs.k)return false;
       if(fs.dateFrom&&q.date<fs.dateFrom)return false;
       if(fs.dateTo&&q.date>fs.dateTo)return false;
       return true;
@@ -945,10 +964,15 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
       if(done){showToast(tr('{0} PDFs downloaded',picked.length));bulk.clear();}
     };
     return(<div className="content">
-      <ListTools q={fs.q} onQ={v=>setFs(f=>({...f,q:v}))} placeholder={tr("Search customer, quote no...")} active={[fs.s,fs.dateFrom,fs.dateTo].filter(Boolean).length} onClear={()=>setFs(f=>({...f,s:'',dateFrom:'',dateTo:''}))}>
+      <ListTools q={fs.q} onQ={v=>setFs(f=>({...f,q:v}))} placeholder={tr("Search customer, quote no...")} active={[fs.s,fs.k,fs.dateFrom,fs.dateTo].filter(Boolean).length} onClear={()=>setFs(f=>({...f,s:'',k:'',dateFrom:'',dateTo:''}))}>
         <FilterField label={tr("Status")}><select value={fs.s} onChange={e=>setFs(f=>({...f,s:e.target.value}))}>
           <option value="">{tr("All Statuses")}</option>
           {['draft','sent','approved','locked','passive','closed'].map(s=><option key={s} value={s}>{(SM[s]&&SM[s].l)||s}</option>)}
+        </select></FilterField>
+        <FilterField label={tr("Type")}><select value={fs.k} onChange={e=>setFs(f=>({...f,k:e.target.value}))}>
+          <option value="">{tr("All Types")}</option>
+          <option value="goods">{tr("Goods")}</option>
+          <option value="service">{tr("Service")}</option>
         </select></FilterField>
         <FilterField label={tr("From")}><input type="date" value={fs.dateFrom} onChange={e=>setFs(f=>({...f,dateFrom:e.target.value}))}/></FilterField>
         <FilterField label={tr("To")}><input type="date" value={fs.dateTo} onChange={e=>setFs(f=>({...f,dateTo:e.target.value}))}/></FilterField>
@@ -976,7 +1000,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
             const hasHistory=history.length>0;
             const expanded=isExpanded(base);
             const remaining=getQuoteRemainingItems(latest);
-            const remAmt=dt(remaining.map(i=>({...i,qty:i.remainingQty})));
+            const remAmt=remaining.reduce((s,i)=>s+i.remainingAmt,0);
             return(<React.Fragment key={base}>
               <tr className={bulk.has(latest.id)?'is-sel':''} style={{fontStyle:latest.status==='passive'?'italic':'normal',cursor:'pointer'}} onClick={()=>setQuickView(latest)}>
                 <SelTd bulk={bulk} id={latest.id}/>
@@ -1002,7 +1026,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
                     <span style={{width:18,display:'inline-flex',flexShrink:0}}>
                       {latest.status==='approved'&&remaining.length>0&&
                         <span
-                          onMouseEnter={e=>{const r=e.currentTarget.getBoundingClientRect();setRemTip({text:`Remaining to invoice: ${CURR[latest.currency]||'£'}${fmt(remAmt)}`,x:r.left+r.width/2,y:r.top});}}
+                          onMouseEnter={e=>{const r=e.currentTarget.getBoundingClientRect();setRemTip({text:tr('Remaining to invoice: {0}',(CURR[latest.currency]||'£')+fmt(remAmt)),x:r.left+r.width/2,y:r.top});}}
                           onMouseLeave={()=>setRemTip(null)}
                           style={{display:'inline-flex',alignItems:'center',justifyContent:'center',width:15,height:15,borderRadius:'50%',background:'var(--amberl)',color:'var(--amber)',fontSize:10,fontWeight:700,fontStyle:'italic',cursor:'default'}}
                         >i</span>
@@ -1078,6 +1102,8 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
     // field marks it manualNo, locking it again brings back the automatic number
     const canTypeNo=!q.id&&!q.base;
     const typingNo=canTypeNo&&!!q.manualNo;
+    // The type is fixed once any revision of the quotation has an invoice: they count by quantity or by amount
+    const kindLocked=!!q.base&&salesInvoices.some(si=>{const x=salesQuotes.find(y=>y.id===si.quoteId);return!!x&&sqBaseOf(x)===q.base;});
     const toggleNoLock=()=>setQ(d=>d.manualNo?{...d,manualNo:false,number:docNum('sq')}:{...d,manualNo:true});
     const trySave=()=>{
       if(!typingNo){onSave(savedQ);return;}
@@ -1108,7 +1134,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
       return[...oldest(same).map(view(false)),...oldest(similar).map(view(true))];
     };
     const checkPriceHistory=(itemId,line)=>{
-      const matches=findPoolMatches(line);
+      const matches=isServiceQ(q)?[]:findPoolMatches(line); // services have no price history
       if(matches.length>0)setPriceWarnings(prev=>({...prev,[itemId]:matches}));
       else setPriceWarnings(prev=>{const n={...prev};delete n[itemId];return n;});
     };
@@ -1239,7 +1265,10 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
           <Fld label={tr("Valid Until")}><input type="date" value={q.validUntil||addD(30)} onChange={e=>set('validUntil',e.target.value)} className="fi" disabled={isLocked}/></Fld>
           <Fld label={tr("Currency")}><select value={q.currency||'GBP'} onChange={e=>set('currency',e.target.value)} className="fi" disabled={isLocked}>{Object.entries(CURR).map(([c,s])=><option key={c} value={c}>{c} ({s})</option>)}</select></Fld>
         </div>
-        <div className="fg g2" style={{marginTop:12}}>
+        <div className="fg g3" style={{marginTop:12}}>
+          <Fld label={tr("Type")}><select value={isServiceQ(q)?'service':'goods'} onChange={e=>set('kind',e.target.value==='service'?'service':undefined)} className="fi" disabled={isLocked||kindLocked} title={kindLocked?tr('This quotation has invoices, so its type cannot change.'):tr('Service quotations stay out of the Product Pool and are invoiced by amount.')}>
+            <option value="goods">{tr("Goods")}</option><option value="service">{tr("Service")}</option>
+          </select></Fld>
           <Fld label={tr("Project")}><select value={q.project||''} onChange={e=>{const projName=e.target.value;const proj=projects.find(p=>p.name===projName);set('project',projName);if(proj)set('projectNumber',proj.number);else set('projectNumber','');}} className="fi" disabled={isLocked}><option value="">{tr("— None —")}</option>{projects.map(p=><option key={p.id} value={p.name}>{p.number?(p.number+' - '):''}{p.name}</option>)}</select></Fld>
           <BankSelect doc={q} banks={co.banks} onChange={v=>set('bankId',v)} disabled={isLocked} allowNone/>
         </div>
@@ -1461,15 +1490,101 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
     const _isDirty=()=>JSON.stringify({...inv,items})!==_initStr.current;
     const _handleCancel=()=>{if(_isDirty())askUnsaved().then(ok=>{if(ok)onCancel();});else onCancel();};
     dirtyCheckRef.current=_isDirty;
+
+    // The quotation this invoice comes from, and what is still open on each of its lines leaving this invoice out
+    const lq=inv.quoteId?salesQuotes.find(x=>x.id===inv.quoteId):null;
+    const svc=isServiceQ(lq);
+    const open={};
+    if(lq)quoteRemaining(lq,salesInvoices.filter(x=>x.id!==inv.id),salesQuotes,true).forEach(l=>{open[sqItemKey(l)]=l;});
+    const openOf=it=>{if(!lq)return null;const l=(lq.items||[]).find(x=>x.id===it.quoteItemId)||(lq.items||[]).find(x=>sqItemKey(x)===it.quoteItemKey);return l?open[sqItemKey(l)]:null;};
+    const r2=n=>Math.round(n*100)/100;
+    // A new invoice can take a hand-typed number, as a new quotation can (see SalesQuoteForm)
+    const typingNo=!inv.id&&!!inv.manualNo;
+    const toggleNoLock=()=>setInv(d=>d.manualNo?{...d,manualNo:false,number:docNum('si')}:{...d,manualNo:true});
+    const trySave=()=>{
+      let num=inv.number;
+      if(typingNo){
+        num=(inv.number||'').trim();
+        if(!num){uiAlert(tr('Enter the invoice number'));return;}
+        const N=num.toUpperCase();
+        if(salesInvoices.some(x=>(x.number||'').toUpperCase()===N)){uiAlert(tr('Invoice number {0} is already used by another invoice.',num));return;}
+      }
+      const over=svc&&items.find(it=>{const o=openOf(it);return o&&lt(it)>o.remainingAmt+0.005;});
+      if(over){uiAlert(tr('{0}: the amount is more than what is left to invoice on the quotation ({1}).',over.desc||over.item||'',sym+fmt(openOf(over).remainingAmt)));return;}
+      onSave({...savedInv,number:num});
+    };
+
+    // Linking an invoice raised by hand to the quotation it belongs to: each of its lines is matched to a quotation line
+    const[linking,setLinking]=useState(false);
+    const[pickId,setPickId]=useState('');
+    const[lineMap,setLineMap]=useState({});
+    const usedLines=items.filter(it=>(it.item||'').trim()||(it.desc||'').trim()||+(it.price||0));
+    const latestOf={};
+    salesQuotes.forEach(x=>{const b=sqBaseOf(x);if(!latestOf[b]||(x.rev||0)>(latestOf[b].rev||0))latestOf[b]=x;});
+    const coKey=s=>String(s||'').trim().toLowerCase();
+    const sameCo=x=>coKey(x.client&&x.client.company)&&coKey(x.client&&x.client.company)===coKey(inv.client&&inv.client.company)?1:0;
+    const cands=Object.values(latestOf).filter(x=>x.status==='approved'&&getQuoteRemainingItems(x).length)
+      .sort((a,b)=>sameCo(b)-sameCo(a)||(b.date||'').localeCompare(a.date||''));
+    const picked=cands.find(x=>x.id===pickId)||null;
+    const pickQuote=id=>{
+      setPickId(id);
+      const Q=cands.find(x=>x.id===id);
+      if(!Q){setLineMap({});return;}
+      const ql=Q.items||[];
+      // Lines with the same code or description pair up; a quotation with one line takes every invoice line
+      setLineMap(Object.fromEntries(usedLines.map(it=>{
+        const m=ql.find(l=>(prodKey(it.desc)&&prodKey(l.desc)===prodKey(it.desc))||(prodKey(it.item)&&prodKey(l.item)===prodKey(it.item)))||(ql.length===1?ql[0]:null);
+        return[it.id,m?m.id:''];
+      })));
+    };
+    const doLink=()=>{
+      const Q=picked;if(!Q)return;
+      if((Q.currency||'GBP')!==(inv.currency||'GBP')){uiAlert(tr('The quotation is in {0} and this invoice in {1}; they must be in the same currency.',Q.currency||'GBP',inv.currency||'GBP'));return;}
+      if(usedLines.some(it=>!lineMap[it.id])){uiAlert(tr('Choose a quotation line for every invoice line.'));return;}
+      setInv(d=>({...d,quoteId:Q.id,quoteNum:Q.number,project:d.project||Q.project||'',projectNumber:d.projectNumber||Q.projectNumber||''}));
+      setItems(usedLines.map(it=>{const l=Q.items.find(x=>x.id===lineMap[it.id]);return{...it,quoteItemId:l.id,quoteItemKey:sqItemKey(l),maxQty:+(l.qty||0)};}));
+      setLinking(false);setPickId('');setLineMap({});
+    };
+    const unlink=()=>{
+      setInv(d=>({...d,quoteId:null,quoteNum:''}));
+      setItems(items.map(({quoteItemId,quoteItemKey,maxQty,_pct,...it})=>it));
+    };
     return(<div className="content"><div className="fw doc-fw">
       <FormHeader parent={'sales_invoices'} onBack={_handleCancel} title={<>{tr("{0} Sales Invoice —", inv.id?tr('Edit'):tr('New'))} <span style={{fontFamily:'Inter',fontWeight:600,color:'var(--gm-500)'}}>{inv.number}</span></>}>
+        {!inv.quoteId&&!linking&&<Btn v="bgh bsm" onClick={()=>setLinking(true)}><Ico n="quote"/>{tr("Link to Quotation")}</Btn>}
         <Btn v="bgh bsm" onClick={()=>savePDF(savedInv,co,'invoice',FULL_BANK)}><Ico n="dl"/>{tr("PDF")}</Btn>
-        <Btn v="bp bsm" onClick={()=>onSave(savedInv)}>{tr("Save Invoice")}</Btn>
+        <Btn v="bp bsm" onClick={trySave}>{tr("Save Invoice")}</Btn>
       </FormHeader>
-      {inv.quoteNum&&<div style={{background:'var(--bluel)',border:'1px solid #bfdbfe',borderRadius:8,padding:'8px 14px',marginBottom:14,fontSize:12.5,color:'var(--blue)',display:'flex',alignItems:'center',gap:8}}><Ico n="quote"/>{tr("From Quotation:")} <strong>{inv.quoteNum}</strong></div>}
+      {inv.quoteNum&&<div style={{background:'var(--bluel)',border:'1px solid #bfdbfe',borderRadius:8,padding:'8px 14px',marginBottom:14,fontSize:12.5,color:'var(--blue)',display:'flex',alignItems:'center',gap:8}}><Ico n="quote"/>{tr("From Quotation:")} <strong>{inv.quoteNum}</strong>{svc&&<span>· {tr("Service — invoiced by amount")}</span>}
+        <button className="bbgh bsm" onClick={unlink} style={{marginLeft:'auto',fontSize:12}} title={tr("The invoice stays; it no longer counts against the quotation")}>{tr("Unlink")}</button></div>}
+      {linking&&<div className="fc"><div className="fct">{tr("Link to Quotation")}</div>
+        {cands.length===0?<div style={{fontSize:13,color:'var(--g500)'}}>{tr("There is no approved quotation with something left to invoice. Approve the quotation first.")}</div>:<>
+        <Fld label={tr("Quotation")}><select value={pickId} onChange={e=>pickQuote(e.target.value)} className="fi" style={{maxWidth:520}}>
+          <option value="">{tr("— Choose —")}</option>
+          {cands.map(x=><option key={x.id} value={x.id}>{x.number} · {(x.client&&x.client.company)||'—'} · {CURR[x.currency]||'£'}{fmt(docTotals(x).total)}{isServiceQ(x)?' · '+tr('Service'):''}</option>)}
+        </select></Fld>
+        {picked&&<div className="iw" style={{marginTop:12}}><table className="ie">
+          <thead><tr><th>{tr("Invoice line")}</th><th style={{textAlign:'right'}}>{tr("Amount")}</th><th>{tr("Quotation line")}</th></tr></thead>
+          <tbody>{usedLines.map(it=><tr key={it.id}>
+            <td><input value={it.desc||it.item||''} readOnly/></td>
+            <td className="lt">{sym}{fmt(lt(it))}</td>
+            <td><select value={lineMap[it.id]||''} onChange={e=>setLineMap(m=>({...m,[it.id]:e.target.value}))} className="fi">
+              <option value="">{tr("— Choose —")}</option>
+              {quoteRemaining(picked).map(l=><option key={l.id} value={l.id}>{(l.desc||l.item||'').slice(0,70)} · {tr('left')} {isServiceQ(picked)?(CURR[picked.currency]||'£')+fmt(l.remainingAmt):l.remainingQty}</option>)}
+            </select></td>
+          </tr>)}</tbody>
+        </table></div>}</>}
+        <div style={{display:'flex',justifyContent:'flex-end',gap:8,marginTop:12}}>
+          <Btn v="bgh bsm" onClick={()=>{setLinking(false);setPickId('');setLineMap({});}}>{tr("Cancel")}</Btn>
+          {cands.length>0&&<Btn v="bp bsm" onClick={doLink} disabled={!picked}>{tr("Link")}</Btn>}
+        </div>
+      </div>}
       <div className="fc"><div className="fct">{tr("Invoice Details")}</div>
         <div className="fg g3">
-          <Fld label={tr("Invoice No")}><input value={inv.number} readOnly className="fi" style={{fontFamily:'monospace',fontWeight:700}}/></Fld>
+          <Fld label={tr("Invoice No")}><div style={{display:'flex',gap:6}}>
+            <input value={inv.number||''} onChange={e=>set('number',e.target.value)} readOnly={!typingNo} className="fi" style={{fontFamily:'monospace',fontWeight:700,flex:1,minWidth:0}}/>
+            {!inv.id&&<Btn v="bgh bsm" onClick={toggleNoLock} title={inv.manualNo?tr('Use the automatic number'):tr('Unlock to type a different number')} aria-label={inv.manualNo?tr('Use the automatic number'):tr('Unlock to type a different number')} style={{padding:'0 9px',flexShrink:0}}><Ico n={inv.manualNo?'unlock':'lock'} size={13}/></Btn>}
+          </div></Fld>
           <Fld label={tr("Invoice Date")}><input type="date" value={inv.date||''} onChange={e=>set('date',e.target.value)} className="fi"/></Fld>
           <Fld label={tr("Terms")}><select value={inv.terms||'Due on Receipt'} onChange={e=>set('terms',e.target.value)} className="fi">{ITRM.map(t=><option key={t} value={t}>{t}</option>)}</select></Fld>
         </div>
@@ -1524,22 +1639,41 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
         <ItemsEditor items={items} setItems={setItems} currency={inv.currency||'GBP'} multi/>
       </div>:
       <div className="fc"><div className="fct">{tr("Line Items (from Quotation)")}</div>
+        {svc?<div className="iw"><table className="ie">
+          {/* A service line is invoiced as an amount: typed directly or as a percentage of the quotation line */}
+          <thead><tr><th>{tr("Description")}</th><th style={{textAlign:'right'}}>{tr("Quotation Amount")}</th><th style={{textAlign:'right'}}>{tr("Left to Invoice")}</th><th style={{textAlign:'right',width:90}}>%</th><th style={{textAlign:'right',width:150}}>{tr("Invoice Amount")}</th></tr></thead>
+          <tbody>{items.map(it=>{
+            const o=openOf(it);
+            const full=o?lt(o):0,left=o?o.remainingAmt:0,amt=lt(it);
+            const pct=it._pct!=null?it._pct:(full?String(r2(amt/full*100)):'');
+            const setAmt=v=>setItems(items.map(x=>x.id===it.id?{...x,qty:'1',price:v,_pct:undefined}:x));
+            const setPct=v=>setItems(items.map(x=>x.id===it.id?{...x,qty:'1',price:v===''?'':String(r2(full*(+v)/100)),_pct:v}:x));
+            return(<tr key={it.id}>
+              <td><input value={it.desc||it.item||''} readOnly style={{fontWeight:500}}/></td>
+              <td className="lt" style={{color:'var(--g500)'}}>{sym}{fmt(full)}</td>
+              <td className="lt" style={{color:'var(--g500)'}}>{sym}{fmt(left)}</td>
+              <td><input type="number" value={pct} onChange={e=>setPct(e.target.value)} min="0" max="100" step=".01" style={{textAlign:'right'}} aria-label={tr("Percentage")}/></td>
+              <td><input type="number" value={amt?String(r2(amt)):''} onChange={e=>setAmt(e.target.value)} min="0" step=".01" style={{textAlign:'right',borderColor:amt>left+0.005?'var(--red)':'transparent'}} aria-label={tr("Invoice Amount")}/></td>
+            </tr>);
+          })}</tbody>
+        </table></div>:
         <div className="iw"><table className="ie">
           <thead><tr><th>{tr("Item")}</th><th>{tr("Description")}</th><th>{tr("Available Qty")}</th><th style={{textAlign:'right'}}>{tr("Invoice Qty")}</th><th>{tr("Unit")}</th><th style={{textAlign:'right'}}>{tr("Unit Price")}</th><th style={{textAlign:'right'}}>{tr("Total")}</th></tr></thead>
           <tbody>{items.map((it,i)=>{
             const setQty=(v)=>setItems(items.map(x=>x.id===it.id?{...x,qty:v}:x));
             const setPrice=(v)=>setItems(items.map(x=>x.id===it.id?{...x,price:v}:x));
+            const o=openOf(it),maxQ=o?o.remainingQty:it.maxQty; // what is open without this invoice
             return(<tr key={it.id}>
               <td><input value={it.item||''} readOnly style={{fontWeight:500}}/></td>
               <td><input value={it.desc||''} readOnly/></td>
-              <td style={{textAlign:'center',color:'var(--g500)',fontSize:12,paddingLeft:8}}>{it.maxQty}</td>
-              <td><input type="number" value={it.qty||''} onChange={e=>setQty(e.target.value)} min="0" max={it.maxQty} step=".01" style={{textAlign:'right',borderColor:+(it.qty||0)>it.maxQty?'var(--red)':'transparent'}}/></td>
+              <td style={{textAlign:'center',color:'var(--g500)',fontSize:12,paddingLeft:8}}>{maxQ}</td>
+              <td><input type="number" value={it.qty||''} onChange={e=>setQty(e.target.value)} min="0" max={maxQ} step=".01" style={{textAlign:'right',borderColor:+(it.qty||0)>maxQ?'var(--red)':'transparent'}}/></td>
               <td><input value={it.unit||''} readOnly/></td>
               <td><input type="number" value={it.price||''} onChange={e=>setPrice(e.target.value)} min="0" step=".01" style={{textAlign:'right'}}/></td>
               <td className="lt">{sym}{fmt(lt(it))}</td>
             </tr>);
           })}</tbody>
-        </table></div>
+        </table></div>}
         <div style={{display:'flex',justifyContent:'flex-end'}}>
           <div className="totbox"><span className="totlbl">{tr("Total")}</span><span className="totamt">{sym}{fmt(dt(items))}</span></div>
         </div>
@@ -1557,7 +1691,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
           </label>
         </div>
       </div>
-      <div className="fact"><Btn v="bgh bsm" onClick={_handleCancel}>{tr("Cancel")}</Btn><Btn v="bp bsm" onClick={()=>onSave(savedInv)}>{tr("Save Invoice")}</Btn></div>
+      <div className="fact"><Btn v="bgh bsm" onClick={_handleCancel}>{tr("Cancel")}</Btn><Btn v="bp bsm" onClick={trySave}>{tr("Save Invoice")}</Btn></div>
     </div></div>);
   }
 
