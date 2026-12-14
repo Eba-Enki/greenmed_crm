@@ -38,7 +38,9 @@ const svgToPngDataUrl=(svgDataUrl,wmm,hmm,dpi=600)=>new Promise((resolve,reject)
 // Standard Template Builder (jsPDF Vectorial with Arial Font)
 // Bank printed on Sales & Procurement quotations/invoices: the account picked on the document (if it is in the
 // document's currency), else the default — or first — account in that currency, else the overall default account
+// bankId 'none': no bank details on the PDF (sales quotations can leave the bank out)
 const docBank=(doc,co)=>{
+  if(doc.bankId==='none')return{};
   const banks=(co&&co.banks)||[];
   const cur=doc.currency||'GBP';
   const same=banks.filter(b=>(b.currency||'GBP')===cur);
@@ -557,8 +559,8 @@ const buildStandardPDF=async(doc,co,type,opts={})=>{
       P.text(fixText(toW(total,doc.currency||'GBP')),39,totalWordsY+2.5);
     }
 
-    // Bank Details - only for invoices and sales quotes, NOT for purchase quotes
-    if(!isPQ){
+    // Bank Details - only for invoices and sales quotes, NOT for purchase quotes, and not when the document has no bank
+    if(!isPQ&&!(opts.fullBank&&doc.bankId==='none')){
       // Horizontal Line 5
       const bankY=totalWordsY+(opts.modern?11:8);
       P.line(12.025,bankY-2,198.025,bankY-2);
@@ -1140,7 +1142,7 @@ function DocSummaryBody({doc,co,docType,itemNote}){
             <div className="pv2-section">
               <div className="pv2-sec-title">{tr('Terms')}</div>
               <div className="pv2-notes">
-                {doc.paymentTerms&&<div><b>{tr('Payment Terms')}:</b> {doc.paymentTerms}</div>}
+                {doc.paymentTerms&&<div style={{whiteSpace:'pre-line'}}><b>{tr('Payment Terms')}:</b> {doc.paymentTerms}</div>}
                 {doc.deliveryTime&&<div><b>{tr('Delivery Time')}:</b> {doc.deliveryTime}</div>}
               </div>
             </div>

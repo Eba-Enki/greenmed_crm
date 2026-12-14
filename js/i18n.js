@@ -89,7 +89,7 @@ const I18N_TR={
   'Add Line':'Satır Ekle','Columns:':'Sütunlar:','Configure Items':'Kalemleri Yapılandır','Download Template':'Şablonu İndir',
   'Import Excel/CSV':'Excel/CSV İçe Aktar','Import Excel':'Excel İçe Aktar','Add Ship To':'Teslimat Adresi Ekle','Ship To':'Teslimat Adresi',
   'Remove Ship To':'Teslimat Adresini Kaldır','Add Signature to PDF':'PDF\'e İmza Ekle','Save PDF':'PDF Kaydet','Download PDF':'PDF İndir',
-  'Bank Account (PDF)':'Banka Hesabı (PDF)',
+  'Bank Account (PDF)':'Banka Hesabı (PDF)','— No bank account —':'— Banka hesabı yok —','Alt+Enter: new line':'Alt+Enter: yeni satır',
 
   // Contacts and statements
   'Automatic numbering on':'Otomatik numaralandırma açık','Automatic numbering off — type numbers by hand':'Otomatik numaralandırma kapalı — numaraları elle yazın',

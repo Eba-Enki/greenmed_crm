@@ -398,7 +398,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
   const mkSalesInvoice=(q)=>{
     const num=docNum('si');
     const remaining=getQuoteRemainingItems(q);
-    return{id:null,number:num,quoteId:q.id,quoteNum:q.number,date:td(),terms:'Due on Receipt',currency:q.currency||'GBP',bankId:q.bankId||'',status:'draft',project:q.project||'',projectNumber:q.projectNumber||'',client:{...q.client},shipToEnabled:q.shipToEnabled||false,shipTo:q.shipTo?{...q.shipTo}:{company:'',contact:'',email:'',phone:'',address:''},items:remaining.map(it=>({id:uid(),quoteItemId:it.id,quoteItemKey:sqItemKey(it),item:it.item,desc:it.desc,unit:it.unit,price:it.price,qty:String(it.remainingQty),maxQty:it.remainingQty})),notes:q.notes||''};
+    return{id:null,number:num,quoteId:q.id,quoteNum:q.number,date:td(),terms:'Due on Receipt',currency:q.currency||'GBP',bankId:q.bankId==='none'?'':q.bankId||'',status:'draft',project:q.project||'',projectNumber:q.projectNumber||'',client:{...q.client},shipToEnabled:q.shipToEnabled||false,shipTo:q.shipTo?{...q.shipTo}:{company:'',contact:'',email:'',phone:'',address:''},items:remaining.map(it=>({id:uid(),quoteItemId:it.id,quoteItemKey:sqItemKey(it),item:it.item,desc:it.desc,unit:it.unit,price:it.price,qty:String(it.remainingQty),maxQty:it.remainingQty})),notes:q.notes||''};
   };
   const assignInvoiceNumber=(si)=>{
     return isAutoNum('si',si.number)?{...si,number:docNum('si')}:si;
@@ -1241,7 +1241,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
         </div>
         <div className="fg g2" style={{marginTop:12}}>
           <Fld label={tr("Project")}><select value={q.project||''} onChange={e=>{const projName=e.target.value;const proj=projects.find(p=>p.name===projName);set('project',projName);if(proj)set('projectNumber',proj.number);else set('projectNumber','');}} className="fi" disabled={isLocked}><option value="">{tr("— None —")}</option>{projects.map(p=><option key={p.id} value={p.name}>{p.number?(p.number+' - '):''}{p.name}</option>)}</select></Fld>
-          <BankSelect doc={q} banks={co.banks} onChange={v=>set('bankId',v)} disabled={isLocked}/>
+          <BankSelect doc={q} banks={co.banks} onChange={v=>set('bankId',v)} disabled={isLocked} allowNone/>
         </div>
         </div>
       </div>
@@ -1422,7 +1422,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
         <div className="fc-body">
         {/* Printed in English under TERMS AND CONDITIONS on the PDF, so the examples are English too */}
         <div className="fg g2" style={{marginBottom:12}}>
-          <Fld label={tr("Payment Terms")}><input value={q.paymentTerms||''} onChange={e=>set('paymentTerms',e.target.value)} className="fi" placeholder="30% advance, 70% before shipment" disabled={isLocked}/></Fld>
+          <Fld label={tr("Payment Terms")}><MultiLineField value={q.paymentTerms||''} onChange={v=>set('paymentTerms',v)} placeholder="30% advance, 70% before shipment" disabled={isLocked} title={tr('Alt+Enter: new line')}/></Fld>
           <Fld label={tr("Delivery Time")}><input value={q.deliveryTime||''} onChange={e=>set('deliveryTime',e.target.value)} className="fi" placeholder="4-6 weeks after order confirmation" disabled={isLocked}/></Fld>
         </div>
         <Fld label={tr("Notes")}><textarea value={q.notes||''} onChange={e=>set('notes',e.target.value)} rows={2} className="fi" disabled={isLocked}/></Fld>
@@ -4534,15 +4534,34 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
 const SALES_PDF={modern:true};
 const FULL_BANK={fullBank:true,modern:true};
 // Picks which of the company's accounts in the document's currency is printed on the PDF (stored as doc.bankId)
-function BankSelect({doc,banks,onChange,disabled}){
+// allowNone: the document may print no bank at all (stored as bankId 'none')
+function BankSelect({doc,banks,onChange,disabled,allowNone}){
   const cur=doc.currency||'GBP';
   const same=(banks||[]).filter(b=>(b.currency||'GBP')===cur);
-  const sel=docBank(doc,{banks});
+  const none=allowNone&&doc.bankId==='none';
+  const sel=docBank(none?{...doc,bankId:''}:doc,{banks});
   const label=b=>[b.accountName||tr('Account'),b.bankName,b.accountNumber].filter(Boolean).join(' · ');
+  const noneOpt=allowNone&&<option value="none">{tr('— No bank account —')}</option>;
   return(<Fld label={tr("Bank Account (PDF)")}>{same.length?
-    <select value={sel.id||''} onChange={e=>onChange(e.target.value)} className="fi" disabled={disabled}>{same.map(b=><option key={b.id} value={b.id}>{label(b)}</option>)}</select>:
+    <select value={none?'none':sel.id||''} onChange={e=>onChange(e.target.value)} className="fi" disabled={disabled}>{noneOpt}{same.map(b=><option key={b.id} value={b.id}>{label(b)}</option>)}</select>:
+    allowNone&&sel.id?<select value={none?'none':''} onChange={e=>onChange(e.target.value)} className="fi" disabled={disabled}>{noneOpt}<option value="">{tr('No {0} account — {1} ({2}) will be used',cur,label(sel),sel.currency||'GBP')}</option></select>:
     <input className="fi" readOnly value={sel.id?tr('No {0} account — {1} ({2}) will be used',cur,label(sel),sel.currency||'GBP'):tr('No bank accounts in Settings')}/>}
   </Fld>);
+}
+// Free text over several lines: Alt+Enter (or Shift+Enter) starts a new line; plain Enter does nothing.
+// Grows with its text.
+function MultiLineField({value,onChange,className='fi',...rest}){
+  const ref=useRef(null);
+  React.useLayoutEffect(()=>{const t=ref.current;if(!t)return;t.style.height='auto';t.style.height=(t.scrollHeight+t.offsetHeight-t.clientHeight)+'px';},[value]);
+  const onKeyDown=e=>{
+    if(e.key!=='Enter'||e.nativeEvent.isComposing)return;
+    e.preventDefault();
+    if(!(e.altKey||e.shiftKey))return;
+    const t=e.target,v=t.value,s=t.selectionStart,en=t.selectionEnd;
+    onChange(v.slice(0,s)+'\n'+v.slice(en));
+    setTimeout(()=>{if(ref.current)ref.current.selectionStart=ref.current.selectionEnd=s+1;},0);
+  };
+  return <textarea ref={ref} rows={1} className={className} style={{resize:'none',overflow:'hidden'}} value={value} onChange={e=>onChange(e.target.value)} onKeyDown={onKeyDown} {...rest}/>;
 }
 // One linked-documents table on the project detail page; cols: {k,l,get,show,strong}
 // Content-fit: a column may say align ('r' amounts, 'c' status) and grow (takes the free width and wraps)
