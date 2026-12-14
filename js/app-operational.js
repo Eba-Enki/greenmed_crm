@@ -413,7 +413,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
     const remaining=getQuoteRemainingItems(q);
     // A service line comes over as one amount: what is left of it
     const svcLine=it=>isServiceQ(q)?{qty:'1',price:String(it.remainingAmt)}:{};
-    return{id:null,number:num,quoteId:q.id,quoteNum:q.number,date:td(),terms:'Due on Receipt',currency:q.currency||'GBP',bankId:q.bankId==='none'?'':q.bankId||'',status:'draft',project:q.project||'',projectNumber:q.projectNumber||'',client:{...q.client},shipToEnabled:q.shipToEnabled||false,shipTo:q.shipTo?{...q.shipTo}:{company:'',contact:'',email:'',phone:'',address:''},items:remaining.map(it=>({id:uid(),quoteItemId:it.id,quoteItemKey:sqItemKey(it),item:it.item,desc:it.desc,unit:it.unit,price:it.price,qty:String(it.remainingQty),maxQty:it.remainingQty,...svcLine(it)})),notes:q.notes||''};
+    return{id:null,number:num,quoteId:q.id,quoteNum:q.number,date:td(),terms:'Due on Receipt',currency:q.currency||'GBP',bankId:q.bankId||'',paymentTerms:q.paymentTerms||'',status:'draft',project:q.project||'',projectNumber:q.projectNumber||'',client:{...q.client},shipToEnabled:q.shipToEnabled||false,shipTo:q.shipTo?{...q.shipTo}:{company:'',contact:'',email:'',phone:'',address:''},items:remaining.map(it=>({id:uid(),quoteItemId:it.id,quoteItemKey:sqItemKey(it),item:it.item,desc:it.desc,unit:it.unit,price:it.price,qty:String(it.remainingQty),maxQty:it.remainingQty,...svcLine(it)})),notes:q.notes||''};
   };
   const assignInvoiceNumber=(si)=>{
     return !si.manualNo&&isAutoNum('si',si.number)?{...si,number:docNum('si')}:si;
@@ -1591,7 +1591,7 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
         <div className="fg g3" style={{marginTop:12}}>
           <Fld label={tr("Currency")}><select value={inv.currency||'GBP'} onChange={e=>set('currency',e.target.value)} className="fi">{Object.entries(CURR).map(([c,s])=><option key={c} value={c}>{c} ({s})</option>)}</select></Fld>
           <Fld label={tr("Status")}><select value={inv.status||'draft'} onChange={e=>set('status',e.target.value)} className="fi"><option value="draft">{tr("Draft")}</option><option value="sent">{tr("Sent")}</option></select></Fld>
-          <BankSelect doc={inv} banks={co.banks} onChange={v=>set('bankId',v)}/>
+          <BankSelect doc={inv} banks={co.banks} onChange={v=>set('bankId',v)} allowNone/>
         </div>
       </div>
       <div className="fc"><div className="fct">{tr("Bill To")}</div>
@@ -1679,6 +1679,8 @@ function AppOperational({session,onPortalSwitch,onLogout,onSessionUpdate,onOpenP
         </div>
       </div>}
       <div className="fc"><div className="fct">{tr("Notes")}</div>
+        {/* Printed in English under TERMS AND CONDITIONS on the PDF */}
+        <div style={{marginBottom:12}}><Fld label={tr("Payment Terms")}><MultiLineField value={inv.paymentTerms||''} onChange={v=>set('paymentTerms',v)} placeholder="30% advance, 70% before shipment" title={tr('Alt+Enter: new line')}/></Fld></div>
         <Fld label={tr("Notes")}><textarea value={inv.notes||''} onChange={e=>set('notes',e.target.value)} rows={2} className="fi"/></Fld>
         <div style={{marginTop:12}}>
           <label style={{display:'flex',alignItems:'center',gap:8,fontSize:13,cursor:'pointer',userSelect:'none'}}>
@@ -4685,15 +4687,20 @@ function BankSelect({doc,banks,onChange,disabled,allowNone}){
 // Free text over several lines: Alt+Enter (or Shift+Enter) starts a new line; plain Enter does nothing.
 // Grows with its text.
 function MultiLineField({value,onChange,className='fi',...rest}){
-  const ref=useRef(null);
-  React.useLayoutEffect(()=>{const t=ref.current;if(!t)return;t.style.height='auto';t.style.height=(t.scrollHeight+t.offsetHeight-t.clientHeight)+'px';},[value]);
+  const ref=useRef(null),caret=useRef(null);
+  // The caret goes after the inserted line break in the same render, before the next key press can land
+  React.useLayoutEffect(()=>{
+    const t=ref.current;if(!t)return;
+    t.style.height='auto';t.style.height=(t.scrollHeight+t.offsetHeight-t.clientHeight)+'px';
+    if(caret.current!=null){t.selectionStart=t.selectionEnd=caret.current;caret.current=null;}
+  },[value]);
   const onKeyDown=e=>{
     if(e.key!=='Enter'||e.nativeEvent.isComposing)return;
     e.preventDefault();
     if(!(e.altKey||e.shiftKey))return;
     const t=e.target,v=t.value,s=t.selectionStart,en=t.selectionEnd;
+    caret.current=s+1;
     onChange(v.slice(0,s)+'\n'+v.slice(en));
-    setTimeout(()=>{if(ref.current)ref.current.selectionStart=ref.current.selectionEnd=s+1;},0);
   };
   return <textarea ref={ref} rows={1} className={className} style={{resize:'none',overflow:'hidden'}} value={value} onChange={e=>onChange(e.target.value)} onKeyDown={onKeyDown} {...rest}/>;
 }
